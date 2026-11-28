@@ -1,4 +1,13 @@
 import {
+  DEFAULT_EQUIPPED_COSMETICS,
+  DEFAULT_OWNED_COSMETIC_IDS,
+  equipCosmeticItem,
+  purchaseCosmeticItem,
+  type EquippedCosmetics,
+  type ShopActionResult,
+} from './cosmetics';
+import { getStoredLanguage, type Language } from './i18n';
+import {
   createLandmarkGates,
   DHAKA_LANDMARK_GATES,
   type GoldAwardStatus,
@@ -11,6 +20,13 @@ import {
 import { MAP_IDS, MAPS } from './maps';
 import { PALETTE } from './palette';
 import {
+  resolveRoadZoneLayoutForBiome,
+  resolveSlotArrangementRole,
+  type SlotArrangementRole,
+  validateAndPlaceProp,
+} from './placement';
+import {
+  createEmptyProgress,
   LocalStorageProgressAdapter,
   PLATINUM_DISTANCE_THRESHOLD_M,
   type PersistentProgress,
@@ -21,6 +37,7 @@ import {
   getPermanentShopForSlot,
   type ShopIdentity,
 } from './shops';
+import { CHILDHOOD_STORIES, getEnvironmentalMomentNote } from './stories';
 import type {
   AchievementToast,
   CaptionPopup,
@@ -38,11 +55,14 @@ import type {
   PlayerState,
   PropEntity,
   PropKind,
+  WireSpanEntity,
 } from './types';
+import { generateWireSpansForPole } from './wireNetwork';
 import {
   getDistrictInfrastructureProfile,
   MAP_DISTRICTS,
   sampleEnvironmentAt,
+  type SampledEnvironment,
 } from './worldSegments';
 
 export {
@@ -135,6 +155,51 @@ export const OBSTACLE_CONFIG: Record<
       'Keep clear of fast commuter bikes weaving down the road.',
     ],
   },
+  RAIN_PUDDLE: {
+    footprintX: 0.65,
+    height: 14,
+    deathLabel: 'Slipped in a rain puddle',
+    captions: [
+      'Rainwater pooled across the mud path—hop or step around!',
+      'Splash! Wet afternoon puddles hide slippery ruts.',
+    ],
+  },
+  WOOD_LOG: {
+    footprintX: 0.62,
+    height: 40,
+    deathLabel: 'Tripped over stacked bamboo and timber',
+    captions: [
+      'Bamboo and logs resting beside the path—jump right over!',
+      'Watch for fallen timber along the village track!',
+    ],
+  },
+  BICYCLE: {
+    footprintX: 0.78,
+    height: 78,
+    deathLabel: 'Bumped into a passing bicycle',
+    captions: [
+      'Ring-ring! A bicycle rides down the lane.',
+      'Neighbourhood bicycles weave around corners—switch lanes!',
+    ],
+  },
+  VAN_CART: {
+    footprintX: 1.12,
+    height: 70,
+    deathLabel: 'Blocked by a pedal van cart',
+    captions: [
+      'A flatbed van cart rolls down the market lane!',
+      'Watch out for loaded pedal vans carrying village produce.',
+    ],
+  },
+  RICKSHAW_TRAFFIC: {
+    footprintX: 0.92,
+    height: 88,
+    deathLabel: 'Collided with a cycle rickshaw',
+    captions: [
+      'Cycle rickshaws ring their brass bells down busy lanes!',
+      'Watch out for oncoming rickshaws along the carriageway!',
+    ],
+  },
 };
 
 export interface GameEvents {
@@ -202,6 +267,10 @@ export class BostaEngine {
   public platinumUnlockedAt: string | null = null;
   public discoveredHistoricalIds: string[] = [];
   public totalCoinsCollectedLifetime = 0;
+  public walletCoins = 0;
+  public walletGold = 0;
+  public ownedCosmeticIds: string[] = [...DEFAULT_OWNED_COSMETIC_IDS];
+  public equippedCosmetics: EquippedCosmetics = { ...DEFAULT_EQUIPPED_COSMETICS };
 
   // Speed & recovery timers
   public speedMult = 1;
@@ -222,6 +291,7 @@ export class BostaEngine {
   public coinItems: CoinEntity[] = [];
   public landmarks: LandmarkGate[] = [];
   public props: PropEntity[] = [];
+  public wireSpans: WireSpanEntity[] = [];
   public particles: Particle[] = [];
 
   // UI notifications
@@ -232,6 +302,9 @@ export class BostaEngine {
   private nextEntityId = 1;
   private spawnedUntilX = 0;
   private nextPropSlotIndex = -2;
+  private lastPoleBySide: Record<-1 | 1, PropEntity | null> = { '-1': null, '1': null };
+  private lastBuildingBySide: Record<-1 | 1, PropEntity | null> = { '-1': null, '1': null };
+  private lastCrossWireX = -999;
   private nextLandmarkCycle = 0;
   private nextDoubleSpawnX = 62;
   private nextMagnetSpawnX = 88;
@@ -239,8 +312,10 @@ export class BostaEngine {
   private rngSeed = 1337;
   private events: GameEvents;
   private lastDistrictId = '';
+  private lastBiomeNoteKey = '';
   private progressStorage: ProgressStorageAdapter;
   private unsavedDistanceAccum = 0;
+  public language: Language = getStoredLanguage();
 
   constructor(events: GameEvents = {}, progressStorage?: ProgressStorageAdapter) {
     this.events = events;
@@ -252,6 +327,10 @@ export class BostaEngine {
     this.platinumUnlockedAt = saved.platinumUnlockedAt;
     this.discoveredHistoricalIds = [...saved.discoveredHistoricalIds];
     this.totalCoinsCollectedLifetime = saved.totalCoinsCollected;
+    this.walletCoins = saved.walletCoins;
+    this.walletGold = saved.walletGold;
+    this.ownedCosmeticIds = [...saved.ownedCosmeticIds];
+    this.equippedCosmetics = { ...saved.equippedCosmetics };
 
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
       this.particles.push({
@@ -279,8 +358,69 @@ export class BostaEngine {
       platinumUnlockedAt: this.platinumUnlockedAt,
       discoveredHistoricalIds: [...this.discoveredHistoricalIds],
       totalCoinsCollected: this.totalCoinsCollectedLifetime,
+      walletCoins: this.walletCoins,
+      walletGold: this.walletGold,
+      ownedCosmeticIds: [...this.ownedCosmeticIds],
+      equippedCosmetics: { ...this.equippedCosmetics },
     };
     this.progressStorage.save(data);
+  }
+
+  public setLanguage(lang: Language): void {
+    this.language = lang;
+  }
+
+  public purchaseCosmetic(itemId: string): ShopActionResult {
+    const res = purchaseCosmeticItem(
+      {
+        walletCoins: this.walletCoins,
+        walletGold: this.walletGold,
+        ownedCosmeticIds: this.ownedCosmeticIds,
+        equippedCosmetics: this.equippedCosmetics,
+      },
+      itemId
+    );
+    if (res.ok) {
+      this.walletCoins = res.nextState.walletCoins;
+      this.walletGold = res.nextState.walletGold;
+      this.ownedCosmeticIds = [...res.nextState.ownedCosmeticIds];
+      this.equippedCosmetics = { ...res.nextState.equippedCosmetics };
+      this.persistProgress();
+    }
+    return res;
+  }
+
+  public equipCosmetic(itemId: string): ShopActionResult {
+    const res = equipCosmeticItem(
+      {
+        walletCoins: this.walletCoins,
+        walletGold: this.walletGold,
+        ownedCosmeticIds: this.ownedCosmeticIds,
+        equippedCosmetics: this.equippedCosmetics,
+      },
+      itemId
+    );
+    if (res.ok) {
+      this.equippedCosmetics = { ...res.nextState.equippedCosmetics };
+      this.persistProgress();
+    }
+    return res;
+  }
+
+  public resetAllProgress(): void {
+    const empty = createEmptyProgress();
+    this.lifetimeDistanceMetres = empty.lifetimeDistanceMetres;
+    this.bestDistance = empty.bestSingleRunMetres;
+    this.platinumUnlocked = empty.platinumUnlocked;
+    this.platinumUnlockedAt = empty.platinumUnlockedAt;
+    this.discoveredHistoricalIds = [];
+    this.totalCoinsCollectedLifetime = 0;
+    this.walletCoins = 0;
+    this.walletGold = 0;
+    this.ownedCosmeticIds = [...empty.ownedCosmeticIds];
+    this.equippedCosmetics = { ...empty.equippedCosmetics };
+    this.unsavedDistanceAccum = 0;
+    this.progressStorage.save(empty);
   }
 
   public isMapLocked(): boolean {
@@ -364,24 +504,41 @@ export class BostaEngine {
     this.triggeredCheckpointIds = [];
     this.triggeredHistoricalGateIds = [];
     this.caption = null;
+    this.lastBiomeNoteKey = '';
+    const story = CHILDHOOD_STORIES[mapId];
+    const distSub =
+      this.language === 'en'
+        ? this.currentDistrict.subtitle
+        : (this.currentDistrict.subtitleBn ?? this.currentDistrict.subtitle);
     this.landmarkToast = isTitlePreview
       ? null
-      : {
-          name: `${this.currentMap.nameBn} · ${this.currentMap.name}`,
-          history: `${this.currentDistrict.nameBn} (${this.currentDistrict.name}) — ${this.currentDistrict.subtitle}`,
-          badge: 'Endless City · Locked',
-          timer: 3.0,
-        };
+      : this.language === 'en'
+        ? {
+            name: `${this.currentMap.name} (${story.childNameEn}) · ${this.currentDistrict.name}`,
+            history: distSub,
+            badge: `${story.childNameEn}’s Neighbourhood`,
+            timer: 3.0,
+          }
+        : {
+            name: `${this.currentMap.nameBn} (${story.childNameBn}) · ${this.currentDistrict.nameBn}`,
+            history: distSub,
+            badge: `${story.childNameBn}-এর বিকেল`,
+            timer: 3.0,
+          };
 
     this.obstacles = [];
     this.coinItems = [];
     this.props = [];
+    this.wireSpans = [];
     this.landmarks = [];
     this.nextLandmarkCycle = 0;
     this.nextDoubleSpawnX = 62;
     this.nextMagnetSpawnX = 88;
     this.spawnedUntilX = 6;
     this.nextPropSlotIndex = -2;
+    this.lastPoleBySide = { '-1': null, '1': null };
+    this.lastBuildingBySide = { '-1': null, '1': null };
+    this.lastCrossWireX = -999;
     this.clearParticles();
 
     if (!isTitlePreview) {
@@ -471,8 +628,11 @@ export class BostaEngine {
 
   public performRevive(): boolean {
     if (!this.canRevive()) return false;
-    this.coins -= this.getReviveCost();
+    const cost = this.getReviveCost();
+    this.coins -= cost;
+    this.walletCoins = Math.max(0, this.walletCoins - cost);
     this.revivesUsed += 1;
+    this.persistProgress();
     this.playerX = Math.max(0, this.lastCheckpointX - 1);
     this.lane = 0;
     this.lanePos = 0;
@@ -505,7 +665,7 @@ export class BostaEngine {
   }
 
   public step(rawDt: number): void {
-    const dt = Math.min(rawDt, 0.05);
+    const dt = Math.max(0, Math.min(rawDt, 0.05));
 
     this.updateParticles(dt);
     this.trauma = Math.max(0, this.trauma - dt * 1.8);
@@ -609,12 +769,37 @@ export class BostaEngine {
       this.lastCheckpointId = `district_${this.currentMap.id}_${env.district.id}_${Math.floor(this.playerX / this.currentMap.cycleLengthTiles)}`;
       this.lastCheckpointName = `${env.district.name} (${this.currentMap.name})`;
       if (!this.landmarkToast) {
-        this.landmarkToast = {
-          name: `${env.district.nameBn} · ${env.district.name}`,
-          history: env.district.subtitle,
-          badge: this.currentMap.name,
-          timer: 2.8,
-        };
+        const story = CHILDHOOD_STORIES[this.currentMap.id];
+        const distSub =
+          this.language === 'en'
+            ? env.district.subtitle
+            : (env.district.subtitleBn ?? env.district.subtitle);
+        this.landmarkToast =
+          this.language === 'en'
+            ? {
+                name: `${this.currentMap.name} (${story.childNameEn}) · ${env.district.name}`,
+                history: distSub,
+                badge: `${story.childNameEn}’s Route`,
+                timer: 2.8,
+              }
+            : {
+                name: `${this.currentMap.nameBn} (${story.childNameBn}) · ${env.district.nameBn}`,
+                history: distSub,
+                badge: 'এলাকার পথ',
+                timer: 2.8,
+              };
+      }
+    }
+
+    const biomeNoteKey = `${this.currentMap.id}_${env.biome}`;
+    if (biomeNoteKey !== this.lastBiomeNoteKey) {
+      const hadPrevBiome = this.lastBiomeNoteKey !== '';
+      this.lastBiomeNoteKey = biomeNoteKey;
+      if (hadPrevBiome && !this.caption) {
+        const momentNote = getEnvironmentalMomentNote(this.currentMap.id, env.biome, this.language);
+        if (momentNote) {
+          this.caption = { text: momentNote, kind: 'INFO', timer: 2.5 };
+        }
       }
     }
 
@@ -654,6 +839,26 @@ export class BostaEngine {
     for (const obs of this.obstacles) {
       if (obs.vx !== 0) {
         obs.groundX += obs.vx * dt;
+      }
+    }
+
+    // Preserve non-overlapping same-lane headway so faster oncoming vehicles never clip through slower ones
+    for (const lane of [-1, 0, 1] as const) {
+      const laneObs = this.obstacles
+        .filter((o) => o.lane === lane)
+        .sort((a, b) => a.groundX - b.groundX);
+      for (let i = 1; i < laneObs.length; i++) {
+        const ahead = laneObs[i - 1];
+        const behind = laneObs[i];
+        if (behind.vx < 0) {
+          const minHeadway = (ahead.footprintX + behind.footprintX) * 0.5 + 0.35;
+          if (behind.groundX - ahead.groundX < minHeadway) {
+            behind.groundX = ahead.groundX + minHeadway;
+            if (ahead.vx <= 0) {
+              behind.vx = Math.max(behind.vx, ahead.vx);
+            }
+          }
+        }
       }
     }
 
@@ -760,6 +965,7 @@ export class BostaEngine {
             this.triggeredHistoricalGateIds.push(gateKey);
             const goldAward = c.goldValue ?? HISTORICAL_COIN_GOLD_AWARD;
             this.gold += goldAward;
+            this.walletGold += goldAward;
             if (c.landmarkId && !this.discoveredHistoricalIds.includes(c.landmarkId)) {
               this.discoveredHistoricalIds.push(c.landmarkId);
             }
@@ -781,7 +987,10 @@ export class BostaEngine {
           this.doubleCoinsTimer = POWERUP_DURATION_SEC;
           this.events.onDouble2X?.();
           this.caption = {
-            text: `2X Coin Multiplier Active! (${POWERUP_DURATION_SEC}s)`,
+            text:
+              this.language === 'en'
+                ? `2X Coin Multiplier Active! (${POWERUP_DURATION_SEC}s)`
+                : `২X কয়েন দ্বিগুণ চালু! (${POWERUP_DURATION_SEC} সে.)`,
             kind: 'INFO',
             timer: 2.2,
           };
@@ -794,7 +1003,10 @@ export class BostaEngine {
           this.magnetTimer = POWERUP_DURATION_SEC;
           this.events.onMagnet?.();
           this.caption = {
-            text: `Coin Magnet Active! (${POWERUP_DURATION_SEC}s)`,
+            text:
+              this.language === 'en'
+                ? `Coin Magnet Active! (${POWERUP_DURATION_SEC}s)`
+                : `কয়েন চুম্বক চালু! (${POWERUP_DURATION_SEC} সে.)`,
             kind: 'INFO',
             timer: 2.2,
           };
@@ -806,7 +1018,9 @@ export class BostaEngine {
         // GENERAL COIN: eligible for 2X multiplier
         const value = this.doubleCoinsTimer > 0 ? 2 : 1;
         this.coins += value;
+        this.walletCoins += value;
         this.totalCoinsCollectedLifetime += value;
+        this.persistProgress();
         this.events.onCoin?.();
         this.spawnParticles(
           c.groundX,
@@ -829,7 +1043,7 @@ export class BostaEngine {
       const heightHit = this.z < obs.height;
 
       if (sameLane && xOverlap && heightHit) {
-        if (obs.kind === 'POTHOLE') {
+        if (obs.kind === 'POTHOLE' || obs.kind === 'RAIN_PUDDLE') {
           if (this.invulnTimer > 0) continue;
           obs.hit = true;
           this.coins = Math.max(0, this.coins - 5);
@@ -843,7 +1057,14 @@ export class BostaEngine {
           this.hitFlashTimer = 0.06;
           this.caption = { text: obs.caption, kind: 'STUMBLE', timer: 3.2 };
           this.events.onStumble?.();
-          this.spawnParticles(this.playerX, this.lanePos, 8, 12, PALETTE.curbBrick, 1.6);
+          this.spawnParticles(
+            this.playerX,
+            this.lanePos,
+            8,
+            12,
+            obs.kind === 'RAIN_PUDDLE' ? '#93C5FD' : PALETTE.curbBrick,
+            1.6
+          );
         } else {
           if (this.invulnTimer > 1.0) continue;
           obs.hit = true;
@@ -870,10 +1091,12 @@ export class BostaEngine {
 
       this.triggeredCheckpointIds.push(result.checkpointId);
       this.gold += result.goldAwarded;
+      this.walletGold += result.goldAwarded;
       this.lastCheckpointX = result.checkpointX;
       this.lastCheckpointId = result.checkpointId;
       this.lastCheckpointName = result.checkpointName;
       this.landmarkToast = result.toast;
+      this.persistProgress();
       this.events.onLandmark?.();
       this.spawnParticles(gate.groundX, -0.7, 52, 10, PALETTE.marigoldGold, 2.2);
       this.spawnParticles(gate.groundX, 0.7, 52, 10, gate.accentColor, 2.2);
@@ -887,7 +1110,8 @@ export class BostaEngine {
       const cycleGates = createLandmarkGates(
         this.currentMap.landmarks,
         cycle * cycleLen,
-        cycle
+        cycle,
+        this.currentMap.id
       );
       this.landmarks.push(...cycleGates);
 
@@ -922,72 +1146,415 @@ export class BostaEngine {
       const env = sampleEnvironmentAt(this.currentMap.id, Math.max(0, gx));
       const dist = env.district;
       const infra = getDistrictInfrastructureProfile(this.currentMap.id, dist);
+      const isRuralCountryside = this.currentMap.id === 'sylhet' && env.isRural;
+      const layout = resolveRoadZoneLayoutForBiome(
+        this.currentMap.id,
+        env.biome,
+        env.roadSurface,
+        env.isRural,
+        dist.archTheme
+      );
+
+      const placeProp = (
+        candidate: PropEntity,
+        slotRole: SlotArrangementRole
+      ): PropEntity | null => {
+        const placed = validateAndPlaceProp(candidate, {
+          mapId: this.currentMap.id,
+          layout,
+          slotRole,
+          existingProps: this.props,
+          landmarks: this.landmarks,
+        });
+        if (placed) {
+          this.props.push(placed);
+        }
+        return placed;
+      };
 
       for (const side of [-1, 1] as const) {
+        const slotRole = resolveSlotArrangementRole(
+          this.currentMap.id,
+          slotIdx,
+          side,
+          env.biome,
+          dist.archTheme,
+          isRuralCountryside
+        );
+
+        let buildingProp: PropEntity | null = null;
+        const prevBuilding = this.lastBuildingBySide[side];
+
+        if (!isRuralCountryside) {
+          if (slotRole !== 'waterfront_ghat') {
+            // Permanent shopfront / building along urban corridor (recessed cleanly behind stall bays)
+            const shop = getPermanentShopForSlot(this.currentMap.id, slotIdx, side);
+            const candidateBuilding: PropEntity = {
+              id: this.nextEntityId++,
+              groundX: gx,
+              side,
+              kind: shop.appearance.isUniversityHall ? 'UNIVERSITY_HALL' : 'BUILDING',
+              variant: Math.abs(slotIdx) % 5,
+              label: shop.nameBn,
+              archTheme: dist.archTheme,
+              districtId: dist.id,
+              shop,
+              lateralOffset: layout.buildingInner,
+              recessedSetback: slotRole === 'stall_bay' ? 0.58 : undefined,
+              zone: 'building_zone',
+            };
+            this.props.push(candidateBuilding);
+            buildingProp = candidateBuilding;
+            this.lastBuildingBySide[side] = buildingProp;
+
+            // Dhaka Old Town rooftop kites floating above terraces
+            if (
+              this.currentMap.id === 'dhaka' &&
+              dist.id === 'dhaka_old_dhaka' &&
+              ((slotIdx % 3) + 3) % 3 === 0 &&
+              side === (Math.abs(slotIdx) % 2 === 0 ? -1 : 1)
+            ) {
+              placeProp(
+                {
+                  id: this.nextEntityId++,
+                  groundX: gx + 1.1,
+                  side,
+                  kind: 'ROOFTOP_KITE',
+                  variant: Math.abs(slotIdx) % 4,
+                  archTheme: dist.archTheme,
+                  districtId: dist.id,
+                  lateralOffset: layout.buildingInner + 0.12,
+                },
+                slotRole
+              );
+            }
+          } else {
+            this.lastBuildingBySide[side] = null;
+          }
+
+          // Urban school & neighbourhood playground storytelling details
+          if (env.biome === 'school_ground') {
+            if (((slotIdx % 4) + 4) % 4 === 0 && side === -1) {
+              placeProp(
+                {
+                  id: this.nextEntityId++,
+                  groundX: gx + 0.9,
+                  side,
+                  kind: 'SCHOOL_BAGS',
+                  variant: Math.abs(slotIdx) % 3,
+                  archTheme: dist.archTheme,
+                  districtId: dist.id,
+                },
+                slotRole
+              );
+            } else if (((slotIdx % 4) + 4) % 4 === 2 && side === 1) {
+              placeProp(
+                {
+                  id: this.nextEntityId++,
+                  groundX: gx + 0.85,
+                  side,
+                  kind: 'FRIENDS_GROUP',
+                  variant: Math.abs(slotIdx) % 3,
+                  archTheme: dist.archTheme,
+                  districtId: dist.id,
+                },
+                slotRole
+              );
+            }
+          }
+        } else {
+          // Sylhet countryside & village road props matched to the exact rural biome
+          const ruralPhase = Math.abs(slotIdx + (side === 1 ? 2 : 0)) % 6;
+          if (env.biome === 'paddy_field') {
+            if (ruralPhase === 1 || ruralPhase === 3) {
+              placeProp(
+                {
+                  id: this.nextEntityId++,
+                  groundX: gx + 1.25,
+                  side,
+                  kind: 'BAMBOO_GROVE',
+                  variant: Math.abs(slotIdx) % 4,
+                  archTheme: dist.archTheme,
+                  districtId: dist.id,
+                },
+                slotRole
+              );
+            } else {
+              placeProp(
+                {
+                  id: this.nextEntityId++,
+                  groundX: gx,
+                  side,
+                  kind: ruralPhase === 4 && side === 1 ? 'VILLAGE_POND' : 'PADDY_FIELD',
+                  variant: Math.abs(slotIdx + side) % 4,
+                  archTheme: dist.archTheme,
+                  districtId: dist.id,
+                },
+                slotRole
+              );
+            }
+          } else if (env.biome === 'canal_crossing') {
+            placeProp(
+              {
+                id: this.nextEntityId++,
+                groundX: gx + 0.9,
+                side,
+                kind: side === -1 ? 'BOAT' : 'BAMBOO_GROVE',
+                variant: Math.abs(slotIdx) % 4,
+                archTheme: dist.archTheme,
+                districtId: dist.id,
+              },
+              slotRole
+            );
+          } else if (env.biome === 'mud_road' || env.biome === 'rainy_village') {
+            let ruralKind: PropKind = 'PADDY_FIELD';
+            if (ruralPhase === 0) ruralKind = 'TIN_HOUSE';
+            else if (ruralPhase === 2) ruralKind = 'VILLAGE_POND';
+            else if (ruralPhase === 4) ruralKind = 'BAMBOO_GROVE';
+            placeProp(
+              {
+                id: this.nextEntityId++,
+                groundX: gx + (ruralKind === 'BAMBOO_GROVE' ? 1.15 : 0),
+                side,
+                kind: ruralKind,
+                variant: Math.abs(slotIdx + side) % 4,
+                archTheme: dist.archTheme,
+                districtId: dist.id,
+              },
+              slotRole
+            );
+            if (ruralPhase === 0 && side === -1) {
+              placeProp(
+                {
+                  id: this.nextEntityId++,
+                  groundX: gx + 1.4,
+                  side,
+                  kind: 'PARKED_BICYCLE',
+                  variant: Math.abs(slotIdx) % 3,
+                  archTheme: dist.archTheme,
+                  districtId: dist.id,
+                },
+                slotRole
+              );
+            }
+          } else if (env.biome === 'school_ground') {
+            if (side === -1 && ruralPhase % 2 === 0) {
+              placeProp(
+                {
+                  id: this.nextEntityId++,
+                  groundX: gx,
+                  side,
+                  kind: 'SCHOOL_HOUSE',
+                  variant: Math.abs(slotIdx) % 3,
+                  archTheme: dist.archTheme,
+                  districtId: dist.id,
+                },
+                slotRole
+              );
+              placeProp(
+                {
+                  id: this.nextEntityId++,
+                  groundX: gx + 1.35,
+                  side,
+                  kind: 'SCHOOL_BAGS',
+                  variant: Math.abs(slotIdx) % 3,
+                  archTheme: dist.archTheme,
+                  districtId: dist.id,
+                },
+                slotRole
+              );
+            } else if (side === 1) {
+              placeProp(
+                {
+                  id: this.nextEntityId++,
+                  groundX: gx + (ruralPhase === 1 ? 0 : 1.15),
+                  side,
+                  kind: ruralPhase === 1 ? 'PLAYGROUND_FIELD' : 'BAMBOO_GROVE',
+                  variant: Math.abs(slotIdx) % 3,
+                  archTheme: dist.archTheme,
+                  districtId: dist.id,
+                },
+                slotRole
+              );
+              if (ruralPhase === 3) {
+                placeProp(
+                  {
+                    id: this.nextEntityId++,
+                    groundX: gx + 1.1,
+                    side,
+                    kind: 'FRIENDS_GROUP',
+                    variant: Math.abs(slotIdx) % 3,
+                    archTheme: dist.archTheme,
+                    districtId: dist.id,
+                  },
+                  slotRole
+                );
+              }
+            }
+          } else if (env.biome === 'village_market') {
+            const marketKind: PropKind = ruralPhase % 2 === 0 ? 'MARKET_STALL' : 'TIN_HOUSE';
+            placeProp(
+              {
+                id: this.nextEntityId++,
+                groundX: gx + (marketKind === 'MARKET_STALL' ? 1.15 : 0),
+                side,
+                kind: marketKind,
+                variant: Math.abs(slotIdx + side) % 4,
+                archTheme: dist.archTheme,
+                districtId: dist.id,
+              },
+              slotRole
+            );
+            if (ruralPhase === 3) {
+              placeProp(
+                {
+                  id: this.nextEntityId++,
+                  groundX: gx + 1.5,
+                  side,
+                  kind: 'PARKED_BICYCLE',
+                  variant: Math.abs(slotIdx) % 3,
+                  archTheme: dist.archTheme,
+                  districtId: dist.id,
+                },
+                slotRole
+              );
+            }
+          } else if (env.biome === 'tea_valley') {
+            const teaKind: PropKind = ruralPhase === 0 ? 'TIN_HOUSE' : 'TEA_BUSH';
+            placeProp(
+              {
+                id: this.nextEntityId++,
+                groundX: gx + (teaKind === 'TEA_BUSH' ? 1.1 : 0),
+                side,
+                kind: teaKind,
+                variant: Math.abs(slotIdx + side) % 4,
+                archTheme: dist.archTheme,
+                districtId: dist.id,
+              },
+              slotRole
+            );
+          } else {
+            // village_lane
+            const laneKind: PropKind =
+              ruralPhase === 0 || ruralPhase === 3
+                ? 'TIN_HOUSE'
+                : ruralPhase === 2
+                  ? 'VILLAGE_POND'
+                  : 'BAMBOO_GROVE';
+            placeProp(
+              {
+                id: this.nextEntityId++,
+                groundX: gx + (laneKind === 'BAMBOO_GROVE' ? 1.15 : 0),
+                side,
+                kind: laneKind,
+                variant: Math.abs(slotIdx + side) % 4,
+                archTheme: dist.archTheme,
+                districtId: dist.id,
+              },
+              slotRole
+            );
+          }
+        }
+
+        // Utility Poles on road shoulder + overhead wire spans
         const poleInterval = infra.poleModulo;
         const polePhase = (((slotIdx + (side === 1 ? 1 : 0)) % poleInterval) + poleInterval) % poleInterval;
-        if (polePhase === 0) {
-          // Slight natural variation in pole placement at building seams, never uniform clones
+        if (polePhase === 0 && env.roadSurface !== 'bamboo_bridge') {
           const jitter = ((Math.abs(slotIdx * 7 + (side === 1 ? 3 : 1)) % 3) - 1) * 0.06;
-          this.props.push({
-            id: this.nextEntityId++,
-            groundX: gx + 2.38 + jitter,
-            side,
-            kind: 'POLE',
-            variant: Math.abs(slotIdx + (side === 1 ? 1 : 0)) % 3,
-            archTheme: dist.archTheme,
-            districtId: dist.id,
-            hasTransformer:
-              infra.hasTransformers && Math.abs(slotIdx) % (poleInterval * 2) === 0,
-            hasCoiledCable:
-              infra.hasCoiledTelecomBundles && Math.abs(slotIdx + (side === 1 ? 2 : 0)) % 2 === 0,
-            crossRoadWire:
-              infra.hasCrossStreetSpans && side === -1 && Math.abs(slotIdx) % (poleInterval * 2) === 0,
-          });
+          const poleX = gx + 2.38 + jitter;
+          const oppositePole = this.lastPoleBySide[side === -1 ? 1 : -1];
+          const shouldCrossSpan =
+            this.currentMap.id === 'dhaka' &&
+            infra.hasCrossStreetSpans &&
+            oppositePole !== null &&
+            Math.abs(poleX - oppositePole.groundX) <= 3.5 &&
+            poleX - this.lastCrossWireX >= 9.0;
+
+          const placedPole = placeProp(
+            {
+              id: this.nextEntityId++,
+              groundX: poleX,
+              side,
+              kind: 'POLE',
+              variant: Math.abs(slotIdx + (side === 1 ? 1 : 0)) % 3,
+              archTheme: dist.archTheme,
+              districtId: dist.id,
+              lateralOffset: layout.poleLateralFactor,
+              hasTransformer:
+                infra.hasTransformers && Math.abs(slotIdx) % (poleInterval * 2) === 0,
+              hasCoiledCable:
+                infra.hasCoiledTelecomBundles && Math.abs(slotIdx + (side === 1 ? 2 : 0)) % 2 === 0,
+              crossRoadWire: shouldCrossSpan,
+            },
+            slotRole
+          );
+
+          if (placedPole) {
+            const adjacentBuildings: PropEntity[] = [];
+            if (buildingProp) adjacentBuildings.push(buildingProp);
+            if (prevBuilding) adjacentBuildings.push(prevBuilding);
+
+            const generatedSpans = generateWireSpansForPole({
+              mapId: this.currentMap.id,
+              district: dist,
+              slotIdx,
+              side,
+              currPole: placedPole,
+              prevPole: this.lastPoleBySide[side],
+              oppositePole,
+              adjacentBuildings,
+              allocId: () => this.nextEntityId++,
+            });
+            this.wireSpans.push(...generatedSpans);
+            if (shouldCrossSpan) {
+              this.lastCrossWireX = poleX;
+            }
+            this.lastPoleBySide[side] = placedPole;
+          }
         }
 
-        // Permanent shopfront / building along outer corridor — zero gaps, deterministic identity
-        const shop = getPermanentShopForSlot(this.currentMap.id, slotIdx, side);
-        this.props.push({
-          id: this.nextEntityId++,
-          groundX: gx,
-          side,
-          kind: shop.appearance.isUniversityHall ? 'UNIVERSITY_HALL' : 'BUILDING',
-          variant: Math.abs(slotIdx) % 5,
-          label: shop.nameBn,
-          archTheme: dist.archTheme,
-          districtId: dist.id,
-          shop,
-        });
-
-        // Metro viaduct pillars in Mirpur alongside the continuous shopfront
+        // Metro viaduct pillars in Mirpur on dedicated road shoulder
         if (dist.archTheme === 'flyover' && ((slotIdx % 3) + 3) % 3 === 0) {
-          this.props.push({
-            id: this.nextEntityId++,
-            groundX: gx + 0.6,
-            side,
-            kind: 'METRO_PILLAR',
-            variant: Math.abs(slotIdx) % 3,
-            archTheme: dist.archTheme,
-            districtId: dist.id,
-          });
+          placeProp(
+            {
+              id: this.nextEntityId++,
+              groundX: gx + 0.6,
+              side,
+              kind: 'METRO_PILLAR',
+              variant: Math.abs(slotIdx) % 3,
+              archTheme: dist.archTheme,
+              districtId: dist.id,
+            },
+            slotRole
+          );
         }
 
-        // Port cranes in Chattagram Port & Agrabad
-        if (dist.archTheme === 'port' && ((slotIdx % 5) + 5) % 5 === 1 && side === 1) {
-          this.props.push({
-            id: this.nextEntityId++,
-            groundX: gx + 0.8,
-            side: 1,
-            kind: 'PORT_CRANE',
-            variant: Math.abs(slotIdx) % 2,
-            districtId: dist.id,
-          });
+        // Port cranes in Chattagram Port & Agrabad (kept clear of open waterfront ghat water)
+        if (
+          dist.archTheme === 'port' &&
+          ((slotIdx % 5) + 5) % 5 === 1 &&
+          side === 1 &&
+          slotRole !== 'waterfront_ghat'
+        ) {
+          placeProp(
+            {
+              id: this.nextEntityId++,
+              groundX: gx + 0.8,
+              side: 1,
+              kind: 'PORT_CRANE',
+              variant: Math.abs(slotIdx) % 2,
+              districtId: dist.id,
+            },
+            slotRole
+          );
         }
 
-        // Curated street life:
-        // Trees sit ONLY in dedicated curb-edge planting pits / green verges at building seams (gx + 2.42)
-        // NEVER in the middle of pedestrian footpaths or directly in front of shop entrances/signboards.
+        // Zone-enforced street life & trees:
+        // - Trees in shoulder planting pits at building seams (clear of footpath, poles, and gates)
+        // - Boats strictly in open waterfront_ghat water (never on dry footpaths)
+        // - Static rickshaws strictly inside dedicated urban NMV lanes (never on footpaths or old alleys)
+        // - Motorized CNGs NEVER spawn as footpath props (carriageway traffic only)
+        // - Stalls & billboards strictly inside recessed stall bays or rural market edges
         const treeIdx =
           (((slotIdx + (side === 1 ? 1 : 0)) % dist.treeWeights.length) + dist.treeWeights.length) %
           dist.treeWeights.length;
@@ -995,66 +1562,86 @@ export class BostaEngine {
         const mod = (((slotIdx + (side === 1 ? 2 : 0)) % 6) + 6) % 6;
 
         if (mod === 3 || mod === 5) {
-          if (mod === 5 && (dist.archTheme === 'riverfront' || dist.archTheme === 'coastal')) {
-            this.props.push({
-              id: this.nextEntityId++,
-              groundX: gx + 1.25,
-              side,
-              kind: 'BOAT',
-              variant: Math.abs(slotIdx) % 4,
-              archTheme: dist.archTheme,
-              districtId: dist.id,
-            });
+          if (slotRole === 'waterfront_ghat') {
+            placeProp(
+              {
+                id: this.nextEntityId++,
+                groundX: gx + 1.35,
+                side,
+                kind: 'BOAT',
+                variant: Math.abs(slotIdx) % 4,
+                archTheme: dist.archTheme,
+                districtId: dist.id,
+              },
+              slotRole
+            );
           } else if (dist.archTheme === 'tea_valley') {
-            this.props.push({
-              id: this.nextEntityId++,
-              groundX: gx + (mod === 3 ? 2.42 : 1.25),
-              side,
-              kind: mod === 3 ? 'TEA_SHADE_TREE' : 'TEA_BUSH',
-              variant: Math.abs(slotIdx) % 4,
-              archTheme: dist.archTheme,
-              districtId: dist.id,
-              lateralOffset: infra.treeLateralFactor,
-              hasTreePit: infra.useTreePit,
-            });
+            const isShade = mod === 3;
+            placeProp(
+              {
+                id: this.nextEntityId++,
+                groundX: gx + (isShade ? 2.42 : 1.25),
+                side,
+                kind: isShade ? 'TEA_SHADE_TREE' : 'TEA_BUSH',
+                variant: Math.abs(slotIdx) % 4,
+                archTheme: dist.archTheme,
+                districtId: dist.id,
+                lateralOffset: isShade ? layout.treeLateralFactor : undefined,
+                hasTreePit: isShade ? infra.useTreePit : undefined,
+              },
+              slotRole
+            );
           } else if (
             polePhase !== 0 &&
+            env.roadSurface !== 'bamboo_bridge' &&
             (infra.allowRoadsideTrees || Math.abs(slotIdx) % 10 === 4)
           ) {
-            this.props.push({
-              id: this.nextEntityId++,
-              groundX: gx + 2.42, // Building boundary seam — clear of shop doors, signboards & utility poles
-              side,
-              kind: treeKind,
-              variant: Math.abs(slotIdx) % 4,
-              archTheme: dist.archTheme,
-              districtId: dist.id,
-              lateralOffset: infra.treeLateralFactor,
-              hasTreePit: infra.useTreePit,
-            });
+            placeProp(
+              {
+                id: this.nextEntityId++,
+                groundX: gx + 2.42,
+                side,
+                kind: treeKind,
+                variant: Math.abs(slotIdx) % 4,
+                archTheme: dist.archTheme,
+                districtId: dist.id,
+                lateralOffset: layout.treeLateralFactor,
+                hasTreePit: infra.useTreePit,
+              },
+              slotRole
+            );
           }
-        } else {
+        } else if (env.roadSurface !== 'bamboo_bridge') {
           let streetKind: PropKind = 'PEDESTRIAN';
-          if (mod === 0) streetKind = 'TEA_STALL';
-          else if (mod === 1) streetKind = 'RICKSHAW';
-          else if (mod === 2) streetKind = 'CNG';
-          else if (mod === 4) {
-            streetKind =
-              dist.archTheme === 'campus' || dist.archTheme === 'riverfront'
-                ? 'PEDESTRIAN'
-                : 'BILLBOARD';
+          if (mod === 0) {
+            streetKind = slotRole === 'stall_bay' || slotRole === 'rural' ? 'TEA_STALL' : 'PEDESTRIAN';
+          } else if (mod === 1) {
+            if (isRuralCountryside) {
+              streetKind = 'PARKED_BICYCLE';
+            } else if (layout.hasNmvLane && layout.nmvRickshawLateralFactor !== null) {
+              streetKind = 'RICKSHAW';
+            } else {
+              streetKind = 'PEDESTRIAN';
+            }
+          } else if (mod === 2) {
+            streetKind = isRuralCountryside || env.biome === 'school_ground' ? 'FRIENDS_GROUP' : 'PEDESTRIAN';
+          } else if (mod === 4) {
+            streetKind = slotRole === 'stall_bay' ? 'BILLBOARD' : 'PEDESTRIAN';
           }
 
-          this.props.push({
-            id: this.nextEntityId++,
-            groundX: gx + 1.2 + (side === 1 ? 0.2 : 0),
-            side,
-            kind: streetKind,
-            variant: Math.abs(slotIdx) % 4,
-            label: streetKind === 'TEA_STALL' ? 'চা ও নাস্তা' : undefined,
-            archTheme: dist.archTheme,
-            districtId: dist.id,
-          });
+          placeProp(
+            {
+              id: this.nextEntityId++,
+              groundX: gx + 1.2 + (side === 1 ? 0.18 : 0),
+              side,
+              kind: streetKind,
+              variant: Math.abs(slotIdx) % 4,
+              label: streetKind === 'TEA_STALL' ? 'চা ও নাস্তা' : undefined,
+              archTheme: dist.archTheme,
+              districtId: dist.id,
+            },
+            slotRole
+          );
         }
       }
 
@@ -1062,39 +1649,85 @@ export class BostaEngine {
     }
   }
 
-  private pickRegionalVehicle(dist: DistrictSegmentDef): { kind: ObstacleKind; vx: number } {
+  private pickRegionalVehicle(env: SampledEnvironment): { kind: ObstacleKind; vx: number } {
     const r = this.nextRandom();
+    const dist = env.district;
+
+    // Bamboo canal footbridge: light bicycles only (no heavy buses, trucks, cars, CNGs or carts)
+    if (env.roadSurface === 'bamboo_bridge' || env.biome === 'canal_crossing') {
+      return { kind: 'BICYCLE', vx: -0.78 };
+    }
+
+    // School zones across all cities prefer bicycles, pedal vans, rickshaws & gentle local traffic
+    if (env.biome === 'school_ground') {
+      if (r < 0.38) return { kind: 'BICYCLE', vx: -0.78 };
+      if (r < 0.64) return { kind: 'VAN_CART', vx: -0.68 };
+      if (r < 0.88) return { kind: 'RICKSHAW_TRAFFIC', vx: -0.74 };
+      return { kind: 'CNG_TRAFFIC', vx: -0.84 };
+    }
+
+    // Rural Sylhet mud paths, paddy roads & rainy paths: zero buses or heavy city sedans
+    if (
+      this.currentMap.id === 'sylhet' &&
+      (env.biome === 'mud_road' ||
+        env.biome === 'paddy_field' ||
+        env.biome === 'rainy_village')
+    ) {
+      if (r < 0.48) return { kind: 'BICYCLE', vx: -0.78 };
+      if (r < 0.78) return { kind: 'VAN_CART', vx: -0.68 };
+      return { kind: 'RICKSHAW_TRAFFIC', vx: -0.74 };
+    }
+
+    if (this.currentMap.id === 'sylhet' && env.isRural) {
+      if (r < 0.3) return { kind: 'BICYCLE', vx: -0.78 };
+      if (r < 0.56) return { kind: 'VAN_CART', vx: -0.68 };
+      if (r < 0.76) return { kind: 'RICKSHAW_TRAFFIC', vx: -0.74 };
+      if (r < 0.9) return { kind: 'CNG_TRAFFIC', vx: -0.86 };
+      return { kind: 'MOTORCYCLE', vx: -1.35 };
+    }
+
     // City-authentic traffic composition
     if (this.currentMap.id === 'chattogram') {
       if (dist.archTheme === 'port' || dist.archTheme === 'coastal') {
-        if (r < 0.42) return { kind: 'TRUCK', vx: -1.12 };
-        if (r < 0.68) return { kind: 'BUS', vx: -1.25 };
-        if (r < 0.86) return { kind: 'CNG_TRAFFIC', vx: -0.95 };
+        if (r < 0.36) return { kind: 'TRUCK', vx: -1.12 };
+        if (r < 0.6) return { kind: 'BUS', vx: -1.25 };
+        if (r < 0.78) return { kind: 'CNG_TRAFFIC', vx: -0.95 };
+        if (r < 0.9) return { kind: 'RICKSHAW_TRAFFIC', vx: -0.76 };
         return { kind: 'MOTORCYCLE', vx: -1.6 };
       }
-      if (r < 0.34) return { kind: 'BUS', vx: -1.25 };
-      if (r < 0.58) return { kind: 'TRUCK', vx: -1.05 };
-      if (r < 0.82) return { kind: 'CNG_TRAFFIC', vx: -0.95 };
+      if (r < 0.28) return { kind: 'BUS', vx: -1.25 };
+      if (r < 0.48) return { kind: 'TRUCK', vx: -1.05 };
+      if (r < 0.7) return { kind: 'CNG_TRAFFIC', vx: -0.95 };
+      if (r < 0.86) return { kind: 'RICKSHAW_TRAFFIC', vx: -0.76 };
       return { kind: 'CAR', vx: -1.0 };
     }
 
     if (this.currentMap.id === 'sylhet') {
-      if (r < 0.44) return { kind: 'CNG_TRAFFIC', vx: -0.92 };
-      if (r < 0.68) return { kind: 'CAR', vx: -0.95 };
-      if (r < 0.86) return { kind: 'BUS', vx: -1.12 };
+      if (r < 0.34) return { kind: 'CNG_TRAFFIC', vx: -0.92 };
+      if (r < 0.6) return { kind: 'RICKSHAW_TRAFFIC', vx: -0.76 };
+      if (r < 0.78) return { kind: 'CAR', vx: -0.95 };
+      if (r < 0.9) return { kind: 'BUS', vx: -1.12 };
       return { kind: 'MOTORCYCLE', vx: -1.5 };
     }
 
     // Dhaka
     if (dist.archTheme === 'flyover' || dist.archTheme === 'commercial') {
-      if (r < 0.36) return { kind: 'BUS', vx: -1.28 };
-      if (r < 0.6) return { kind: 'CAR', vx: -1.02 };
-      if (r < 0.82) return { kind: 'CNG_TRAFFIC', vx: -0.95 };
+      if (r < 0.32) return { kind: 'BUS', vx: -1.28 };
+      if (r < 0.54) return { kind: 'CAR', vx: -1.02 };
+      if (r < 0.74) return { kind: 'CNG_TRAFFIC', vx: -0.95 };
+      if (r < 0.88) return { kind: 'RICKSHAW_TRAFFIC', vx: -0.76 };
       return { kind: 'MOTORCYCLE', vx: -1.7 };
     }
-    if (r < 0.34) return { kind: 'CNG_TRAFFIC', vx: -0.9 };
-    if (r < 0.62) return { kind: 'BUS', vx: -1.16 };
-    if (r < 0.82) return { kind: 'MOTORCYCLE', vx: -1.55 };
+    if (dist.archTheme === 'old_town') {
+      if (r < 0.38) return { kind: 'RICKSHAW_TRAFFIC', vx: -0.74 };
+      if (r < 0.64) return { kind: 'CNG_TRAFFIC', vx: -0.9 };
+      if (r < 0.82) return { kind: 'VAN_CART', vx: -0.68 };
+      return { kind: 'MOTORCYCLE', vx: -1.45 };
+    }
+    if (r < 0.26) return { kind: 'CNG_TRAFFIC', vx: -0.9 };
+    if (r < 0.48) return { kind: 'RICKSHAW_TRAFFIC', vx: -0.76 };
+    if (r < 0.7) return { kind: 'BUS', vx: -1.16 };
+    if (r < 0.86) return { kind: 'MOTORCYCLE', vx: -1.55 };
     return { kind: 'CAR', vx: -0.95 };
   }
 
@@ -1125,6 +1758,19 @@ export class BostaEngine {
         lanes[(lanes.indexOf(primaryLane) + 1 + Math.floor(this.nextRandom() * 2)) % 3];
       const safeLane = lanes.find((l) => l !== primaryLane && l !== secondaryLane) ?? 0;
 
+      const isBridge = env.roadSurface === 'bamboo_bridge' || env.biome === 'canal_crossing';
+      const isRuralPath =
+        env.isRural ||
+        env.roadSurface === 'mud_road' ||
+        env.roadSurface === 'wet_mud' ||
+        isBridge;
+      const stumbleHazard: ObstacleKind = isBridge
+        ? 'RAIN_PUDDLE'
+        : env.rainIntensity > 0 || (isRuralPath && this.nextRandom() < 0.65)
+          ? 'RAIN_PUDDLE'
+          : 'POTHOLE';
+      const lowJumpHazard: ObstacleKind = isRuralPath ? 'WOOD_LOG' : 'MANHOLE';
+
       if (pattern === 0) {
         for (let i = 0; i < 3; i++) {
           this.coinItems.push({
@@ -1137,14 +1783,14 @@ export class BostaEngine {
           });
         }
         if (!this.isNearLandmark(chunkStart + 2)) {
-          this.spawnObstacle('POTHOLE', chunkStart + 2.2, primaryLane);
+          this.spawnObstacle(stumbleHazard, chunkStart + 2.2, primaryLane);
         }
         if (!this.isNearLandmark(chunkStart + 6.5)) {
-          this.spawnObstacle('MANHOLE', chunkStart + 6.5, secondaryLane);
+          this.spawnObstacle(lowJumpHazard, chunkStart + 6.5, secondaryLane);
         }
       } else if (pattern === 1) {
         if (!this.isNearLandmark(chunkStart + 4)) {
-          const v = this.pickRegionalVehicle(env.district);
+          const v = this.pickRegionalVehicle(env);
           this.spawnObstacle(v.kind, chunkStart + 5.6, primaryLane, v.vx);
         }
         for (let i = 0; i < 4; i++) {
@@ -1159,10 +1805,10 @@ export class BostaEngine {
         }
       } else if (pattern === 2) {
         if (!this.isNearLandmark(chunkStart + 2.5)) {
-          this.spawnObstacle('POTHOLE', chunkStart + 2.5, secondaryLane);
+          this.spawnObstacle(stumbleHazard, chunkStart + 2.5, secondaryLane);
         }
         if (!this.isNearLandmark(chunkStart + 6)) {
-          const v = this.pickRegionalVehicle(env.district);
+          const v = this.pickRegionalVehicle(env);
           this.spawnObstacle(v.kind, chunkStart + 6.2, primaryLane, v.vx);
         }
         for (let i = 0; i < 3; i++) {
@@ -1177,7 +1823,7 @@ export class BostaEngine {
         }
       } else {
         if (!this.isNearLandmark(chunkStart + 3.5)) {
-          this.spawnObstacle('MANHOLE', chunkStart + 3.5, primaryLane);
+          this.spawnObstacle(lowJumpHazard, chunkStart + 3.5, primaryLane);
           this.coinItems.push({
             id: this.nextEntityId++,
             kind: 'GENERAL',
@@ -1188,11 +1834,11 @@ export class BostaEngine {
           });
         }
         if (!this.isNearLandmark(chunkStart + 7)) {
-          if (env.district.trafficDensity > 1.05 && this.nextRandom() < 0.65) {
-            const v = this.pickRegionalVehicle(env.district);
+          if (env.district.trafficDensity > 1.05 && !isBridge && this.nextRandom() < 0.65) {
+            const v = this.pickRegionalVehicle(env);
             this.spawnObstacle(v.kind, chunkStart + 7.2, secondaryLane, v.vx);
           } else {
-            this.spawnObstacle('POTHOLE', chunkStart + 7, secondaryLane);
+            this.spawnObstacle(stumbleHazard, chunkStart + 7, secondaryLane);
           }
         }
       }
@@ -1231,6 +1877,15 @@ export class BostaEngine {
     vx = 0
   ): void {
     const cfg = OBSTACLE_CONFIG[kind];
+    // Guarantee safe longitudinal clearance from any existing obstacle in the same lane
+    for (const existing of this.obstacles) {
+      if (existing.lane !== lane) continue;
+      const minClearance = (existing.footprintX + cfg.footprintX) * 0.5 + 0.45;
+      if (Math.abs(existing.groundX - groundX) < minClearance) {
+        return;
+      }
+    }
+
     const caption = cfg.captions[Math.floor(this.nextRandom() * cfg.captions.length)];
     this.obstacles.push({
       id: this.nextEntityId++,
@@ -1252,6 +1907,16 @@ export class BostaEngine {
     this.landmarks = this.landmarks.filter((lm) => lm.groundX > minX - 2.0);
     // Keep buildings/props alive until their full 2.5-tile depth has completely exited behind the camera
     this.props = this.props.filter((p) => p.groundX > minX - 2.5);
+    this.wireSpans = this.wireSpans.filter((w) => {
+      if (w.layer === 'service_drop') {
+        // Both pole (fromX) and building facade anchor (toX) must still be active
+        return w.fromX - 2.45 > minX - 2.5 && w.fromX > minX - 2.5;
+      }
+      if (w.layer === 'cross_street') {
+        return Math.min(w.fromX, w.toX) > minX - 2.5;
+      }
+      return Math.max(w.fromX, w.toX) > minX - 2.5;
+    });
   }
 
   private updateParticles(dt: number): void {
@@ -1308,6 +1973,11 @@ export class BostaEngine {
       platinumUnlocked: this.platinumUnlocked,
       bestDistance: this.bestDistance,
       deathReason: this.deathReason,
+      walletCoins: this.walletCoins,
+      walletGold: this.walletGold,
+      totalCoinsCollectedLifetime: this.totalCoinsCollectedLifetime,
+      ownedCosmeticIds: [...this.ownedCosmeticIds],
+      equippedCosmetics: { ...this.equippedCosmetics },
     };
   }
 }

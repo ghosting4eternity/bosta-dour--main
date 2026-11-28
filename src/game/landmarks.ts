@@ -1,5 +1,6 @@
 import { PALETTE } from './palette';
-import type { LandmarkDef, LandmarkEntity, LandmarkToast } from './types';
+import { getRoadZoneLayoutAt } from './placement';
+import type { LandmarkDef, LandmarkEntity, LandmarkToast, MapId } from './types';
 
 export type LandmarkGateStyle =
   | 'ahsan_manjil_palace'
@@ -79,7 +80,7 @@ export class LandmarkGate implements LandmarkEntity {
       throw new Error(`LandmarkGate "${def.id}" requires a non-empty history one-liner.`);
     }
 
-    const spanHalfY = gateData.gateSpanHalfY ?? gateData.groundCoordinates?.spanHalfY ?? 1.72;
+    const spanHalfY = gateData.gateSpanHalfY ?? gateData.groundCoordinates?.spanHalfY ?? 2.26;
     const groundX = gateData.groundCoordinates?.groundX ?? def.groundX;
     const groundY = gateData.groundCoordinates?.groundY ?? 0;
 
@@ -161,14 +162,14 @@ export const DHAKA_LANDMARK_GATES: LandmarkGateResource[] = [
     groundCoordinates: {
       groundX: 52,
       groundY: 0,
-      spanHalfY: 1.76,
+      spanHalfY: 2.26,
     },
     accentColor: '#DF6C7D',
     secondaryColor: '#FCE7EA',
     goldAward: 1,
     goldAwardStatus: 'pending',
     gateHeight: 184,
-    gateSpanHalfY: 1.76,
+    gateSpanHalfY: 2.26,
     triggerToleranceX: 0.15,
     archStyle: 'mughal',
     gateStyle: 'ahsan_manjil_palace',
@@ -186,14 +187,14 @@ export const DHAKA_LANDMARK_GATES: LandmarkGateResource[] = [
     groundCoordinates: {
       groundX: 92,
       groundY: 0,
-      spanHalfY: 1.78,
+      spanHalfY: 1.76,
     },
     accentColor: '#C24D3A',
     secondaryColor: '#F7E7CE',
     goldAward: 1,
     goldAwardStatus: 'pending',
     gateHeight: 186,
-    gateSpanHalfY: 1.78,
+    gateSpanHalfY: 1.76,
     triggerToleranceX: 0.15,
     archStyle: 'mughal',
     gateStyle: 'lalbagh_fort_gate',
@@ -211,14 +212,14 @@ export const DHAKA_LANDMARK_GATES: LandmarkGateResource[] = [
     groundCoordinates: {
       groundX: 235,
       groundY: 0,
-      spanHalfY: 1.74,
+      spanHalfY: 2.26,
     },
     accentColor: '#B83A2D',
     secondaryColor: '#FDE6C4',
     goldAward: 1,
     goldAwardStatus: 'pending',
     gateHeight: 176,
-    gateSpanHalfY: 1.74,
+    gateSpanHalfY: 2.26,
     triggerToleranceX: 0.15,
     archStyle: 'curzon',
     gateStyle: 'curzon_arch',
@@ -227,18 +228,28 @@ export const DHAKA_LANDMARK_GATES: LandmarkGateResource[] = [
   },
 ];
 
-export function createLandmarkGates(defs: LandmarkDef[], cycleOffsetX = 0, cycleIndex = 0): LandmarkGate[] {
+export function createLandmarkGates(
+  defs: LandmarkDef[],
+  cycleOffsetX = 0,
+  cycleIndex = 0,
+  mapId?: MapId
+): LandmarkGate[] {
   return defs.map((def) => {
     const shiftedX = def.groundX + cycleOffsetX;
     const baseCheckpointId = (def as Partial<LandmarkGateResource>).checkpointId ?? `cp_${def.id}`;
     const checkpointId = cycleIndex === 0 ? baseCheckpointId : `${baseCheckpointId}_loop_${cycleIndex}`;
+    const explicitSpan = (def as Partial<LandmarkGateResource>).gateSpanHalfY;
+    const resolvedSpan =
+      explicitSpan ??
+      (mapId ? getRoadZoneLayoutAt(mapId, def.groundX).landmarkGateSpanHalfY : 2.26);
     return new LandmarkGate({
       ...def,
       groundX: shiftedX,
+      gateSpanHalfY: resolvedSpan,
       groundCoordinates: {
         groundX: shiftedX,
         groundY: 0,
-        spanHalfY: (def as Partial<LandmarkGateResource>).gateSpanHalfY ?? 1.72,
+        spanHalfY: resolvedSpan,
       },
       checkpointId,
     });

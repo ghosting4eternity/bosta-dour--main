@@ -145,12 +145,23 @@ export function mixHexColor(hexA: string, hexB: string, t: number): string {
   if (clamped >= 0.999) return hexB;
 
   const parse = (h: string): [number, number, number] => {
-    const clean = h.replace('#', '');
+    const trimmed = h.trim();
+    if (trimmed.startsWith('rgb')) {
+      const m = trimmed.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+      if (m) {
+        return [
+          Math.max(0, Math.min(255, Math.round(Number(m[1])))),
+          Math.max(0, Math.min(255, Math.round(Number(m[2])))),
+          Math.max(0, Math.min(255, Math.round(Number(m[3])))),
+        ];
+      }
+    }
+    const clean = trimmed.replace('#', '');
     if (clean.length === 3) {
       return [
-        parseInt(clean[0] + clean[0], 16),
-        parseInt(clean[1] + clean[1], 16),
-        parseInt(clean[2] + clean[2], 16),
+        parseInt(clean[0] + clean[0], 16) || 0,
+        parseInt(clean[1] + clean[1], 16) || 0,
+        parseInt(clean[2] + clean[2], 16) || 0,
       ];
     }
     return [
@@ -162,8 +173,12 @@ export function mixHexColor(hexA: string, hexB: string, t: number): string {
 
   const [r1, g1, b1] = parse(hexA);
   const [r2, g2, b2] = parse(hexB);
-  const r = Math.round(r1 + (r2 - r1) * clamped);
-  const g = Math.round(g1 + (g2 - g1) * clamped);
-  const b = Math.round(b1 + (b2 - b1) * clamped);
-  return `rgb(${r}, ${g}, ${b})`;
+  const toHex = (n: number) =>
+    Math.max(0, Math.min(255, Math.round(n)))
+      .toString(16)
+      .padStart(2, '0');
+  const r = r1 + (r2 - r1) * clamped;
+  const g = g1 + (g2 - g1) * clamped;
+  const b = b1 + (b2 - b1) * clamped;
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }

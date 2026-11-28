@@ -1,14 +1,33 @@
 import { POWERUP_DURATION_SEC } from '../game/engine';
+import type { Language } from '../game/i18n';
+import { getChildhoodStory } from '../game/stories';
 import type { HudSnapshot } from '../game/types';
 
+export type ControlAction = 'left' | 'right' | 'jump' | 'fall';
+
 interface GameHudProps {
+  lang: Language;
   hud: HudSnapshot;
   muted: boolean;
+  showControls: boolean;
+  activeControlKey: ControlAction | null;
   onToggleMute: () => void;
   onPause: () => void;
+  onControlAction: (action: ControlAction) => void;
 }
 
-export function GameHud({ hud, muted, onToggleMute, onPause }: GameHudProps) {
+export function GameHud({
+  lang,
+  hud,
+  muted,
+  showControls,
+  activeControlKey,
+  onToggleMute,
+  onPause,
+  onControlAction,
+}: GameHudProps) {
+  const isEn = lang === 'en';
+  const story = getChildhoodStory(hud.mapId);
   const balancePct = Math.min(100, Math.max(0, Math.round(hud.speedMult * 100)));
   const isStumbling = hud.playerState === 'STUMBLE' || balancePct < 99;
   const platinumPct = Math.min(
@@ -16,271 +35,372 @@ export function GameHud({ hud, muted, onToggleMute, onPause }: GameHudProps) {
     (hud.lifetimeDistanceMetres / hud.platinumThresholdMetres) * 100
   );
 
+  const fireControl = (e: React.PointerEvent<HTMLButtonElement>, action: ControlAction) => {
+    e.stopPropagation();
+    e.preventDefault();
+    e.currentTarget.blur();
+    onControlAction(action);
+  };
+
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-start p-3 sm:p-4">
-      {/* Top perimeter HUD row inside upper sky band */}
-      <div className="flex items-start justify-between gap-2 sm:gap-4">
-        {/* Top-left: Score, Coins, Gold, Heritage & Locked Endless City / District */}
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          <div className="flex items-center gap-2.5 sm:gap-3.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#FFFDF7] border-2 border-zinc-900 shadow-[0_3px_0_#18181B]">
-            {/* Score */}
-            <div className="flex flex-col leading-none pr-1.5 border-r border-zinc-300" aria-label={`Score ${hud.score}`}>
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-500">
-                Score
-              </span>
-              <span className="font-mono-num text-base sm:text-lg font-extrabold text-zinc-900">
-                {hud.score}
-              </span>
-            </div>
-
-            {/* General Coins */}
-            <div className="flex items-center gap-1" aria-label={`Coins ${hud.coins}`}>
-              <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" fill="#F59E0B" stroke="#18181B" strokeWidth="2.2" />
-                <ellipse cx="10.5" cy="10" rx="2.2" ry="3.6" fill="#FFFDF7" />
-              </svg>
-              <span className="font-mono-num text-base sm:text-lg font-bold text-zinc-900 leading-none">
-                {hud.coins}
-              </span>
-            </div>
-
-            <span className="text-zinc-300 font-bold" aria-hidden="true">/</span>
-
-            {/* Gold & Historical Landmarks */}
-            <div className="flex items-center gap-1" aria-label={`Gold ${hud.gold}`}>
-              <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" aria-hidden="true">
-                <polygon
-                  points="12,2 15,8.5 22,9.5 17,14.5 18.2,21.5 12,18 5.8,21.5 7,14.5 2,9.5 9,8.5"
-                  fill="#F59E0B"
-                  stroke="#18181B"
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              <span className="font-mono-num text-base sm:text-lg font-bold text-zinc-900 leading-none">
-                {hud.gold}
-              </span>
-            </div>
-
-            {/* Historical Heritage Coin Discovery Counter */}
-            <div
-              className="hidden sm:flex items-center gap-1 pl-1.5 border-l border-zinc-300"
-              aria-label={`Heritage Coins ${hud.discoveredHistoricalIds.length} of ${hud.totalHistoricalCount}`}
-            >
-              <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-                <polygon
-                  points="12,2 19,5 22,12 19,19 12,22 5,19 2,12 5,5"
-                  fill="#B45309"
-                  stroke="#18181B"
-                  strokeWidth="2"
-                />
-                <circle cx="12" cy="12" r="5" fill="#D92638" />
-              </svg>
-              <span className="font-mono-num text-xs font-extrabold text-zinc-800 leading-none">
-                {hud.discoveredHistoricalIds.length}/{hud.totalHistoricalCount}
-              </span>
-            </div>
-          </div>
-
-          {/* Locked Map, Current Neighborhood, Endless Distance & Platinum Progress */}
-          <div className="px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-[#FFFDF7] border-2 border-zinc-900 shadow-[0_3px_0_#18181B] min-w-[190px] sm:min-w-[238px]">
-            <div className="flex items-center justify-between gap-2 text-xs font-bold text-zinc-900">
-              <span className="truncate">
-                <span className="font-bengali text-[#059669] mr-1">{hud.mapNameBn}</span>
-                <span>{hud.mapName}</span>
-                <span className="text-zinc-500 mx-1">·</span>
-                <span className="text-zinc-700">{hud.districtName}</span>
-              </span>
-              <span className="font-mono-num shrink-0">{hud.distanceTiles}m</span>
-            </div>
-            <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px] font-bold text-zinc-500">
-              <span className="font-bengali truncate">{hud.districtNameBn}</span>
-              {hud.platinumUnlocked ? (
-                <span className="px-1.5 py-0.2 rounded bg-[#0284C7] text-white uppercase tracking-wider shrink-0">
-                  Platinum
-                </span>
-              ) : (
-                <span className="font-mono-num text-zinc-600 shrink-0" title="Distance toward 916,000m Platinum Badge">
-                  Pt {platinumPct.toFixed(1)}%
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Top-right: Active Power-ups (only when active) + Balance + Mute [M] + Pause [P] */}
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Active 2X Multiplier Pill */}
-          {hud.doubleCoinsTimer > 0 && (
-            <div
-              role="status"
-              aria-label={`2X Coins active ${Math.ceil(hud.doubleCoinsTimer)} seconds`}
-              className="flex flex-col justify-center px-2.5 py-1 rounded-xl bg-[#2563EB] text-[#FFFDF7] border-2 border-zinc-900 shadow-[0_3px_0_#18181B] min-w-[78px]"
-            >
-              <div className="flex items-center justify-between gap-1.5 text-[11px] font-extrabold leading-tight">
-                <span>2X</span>
-                <span className="font-mono-num">{Math.ceil(hud.doubleCoinsTimer)}s</span>
-              </div>
-              <div className="mt-1 h-1 w-full rounded-full bg-blue-900/60 overflow-hidden">
-                <div
-                  className="h-full bg-[#FCD34D] origin-left"
-                  style={{ transform: `scaleX(${Math.min(1, hud.doubleCoinsTimer / POWERUP_DURATION_SEC)})` }}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Active Magnet Pill */}
-          {hud.magnetTimer > 0 && (
-            <div
-              role="status"
-              aria-label={`Magnet active ${Math.ceil(hud.magnetTimer)} seconds`}
-              className="flex flex-col justify-center px-2.5 py-1 rounded-xl bg-[#0D9488] text-[#FFFDF7] border-2 border-zinc-900 shadow-[0_3px_0_#18181B] min-w-[88px]"
-            >
-              <div className="flex items-center justify-between gap-1.5 text-[11px] font-extrabold leading-tight">
-                <span>MAGNET</span>
-                <span className="font-mono-num">{Math.ceil(hud.magnetTimer)}s</span>
-              </div>
-              <div className="mt-1 h-1 w-full rounded-full bg-teal-950/60 overflow-hidden">
-                <div
-                  className="h-full bg-[#FDE68A] origin-left"
-                  style={{ transform: `scaleX(${Math.min(1, hud.magnetTimer / POWERUP_DURATION_SEC)})` }}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Balance / Bounce-Back Recovery Bar */}
-          <div
-            className={`hidden md:flex flex-col justify-center px-3 py-1.5 rounded-xl border-2 border-zinc-900 shadow-[0_3px_0_#18181B] min-w-[144px] ${
-              isStumbling ? 'bg-[#FFF3E0]' : 'bg-[#FFFDF7]'
-            }`}
-            aria-label={`Balance ${balancePct}%`}
-          >
-            <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
-              <span className={isStumbling ? 'text-[#D92638]' : 'text-zinc-700'}>
-                {isStumbling ? 'Bounce-Back' : 'Balance'}
-              </span>
-              <span className="font-mono-num text-zinc-900">{balancePct}%</span>
-            </div>
-            <div className="mt-1 h-1.5 w-full rounded-full bg-zinc-200 border border-zinc-900 overflow-hidden">
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between safe-shell-pad sm:p-4">
+      <div>
+        {/* Top perimeter HUD row inside upper sky band */}
+        <div className="flex flex-wrap items-start justify-between gap-1.5 sm:gap-3">
+          {/* Top-left: Score, Coins, Heritage Gold & Active City / District */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5 min-w-0 max-w-full">
+            <div className="flex items-center gap-2 sm:gap-3.5 px-2.5 sm:px-4 py-1 sm:py-2 rounded-lg bg-[#FAF5E8]/95 border-2 border-[#1E1B18] shadow-[0_3px_0_#1E1B18]">
               <div
-                className={`h-full origin-left ${isStumbling ? 'bg-[#D92638]' : 'bg-[#059669]'}`}
-                style={{ transform: `scaleX(${balancePct / 100})` }}
-              />
+                className="flex flex-col leading-none pr-1.5 sm:pr-2 border-r border-[#1E1B18]/20"
+                aria-label={`${isEn ? 'Score' : 'স্কোর'} ${hud.score}`}
+              >
+                <span className="text-[9px] sm:text-[10px] font-extrabold text-[#5C5042]">
+                  {isEn ? 'Score' : 'স্কোর'}
+                </span>
+                <span className="font-mono-num text-sm sm:text-lg font-extrabold text-[#1E1B18]">
+                  {hud.score}
+                </span>
+              </div>
+
+              <div
+                className="flex items-center gap-1 sm:gap-1.5"
+                aria-label={`${isEn ? 'Coins' : 'কয়েন'} ${hud.coins}`}
+              >
+                <span className="w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full bg-[#E2B43B] border border-[#1E1B18] inline-block shrink-0" />
+                <div className="flex flex-col leading-none">
+                  <span className="text-[9px] font-bold text-[#5C5042]">
+                    {isEn ? 'Coins' : 'কয়েন'}
+                  </span>
+                  <span className="font-mono-num text-xs sm:text-base font-extrabold text-[#1E1B18]">
+                    {hud.coins}
+                  </span>
+                </div>
+              </div>
+
+              <div
+                className="flex items-center gap-1 sm:gap-1.5 pl-1.5 sm:pl-2 border-l border-[#1E1B18]/20"
+                aria-label={`${isEn ? 'Gold' : 'ঐতিহ্য মুদ্রা'} ${hud.gold}`}
+              >
+                <span className="w-3 h-3 sm:w-3.5 sm:h-3.5 rotate-45 bg-[#A84432] border border-[#1E1B18] inline-block shrink-0" />
+                <div className="flex flex-col leading-none">
+                  <span className="text-[9px] font-bold text-[#5C5042]">
+                    {isEn ? 'Gold' : 'ঐতিহ্য মুদ্রা'}
+                  </span>
+                  <span className="font-mono-num text-xs sm:text-base font-extrabold text-[#1E1B18]">
+                    {hud.gold}
+                  </span>
+                </div>
+              </div>
+
+              <div
+                className="hidden sm:flex items-center gap-1 pl-2 border-l border-[#1E1B18]/20 text-xs font-extrabold text-[#174E3B] font-mono-num"
+                aria-label={`${isEn ? 'Heritage' : 'ঐতিহ্য'} ${hud.discoveredHistoricalIds.length}/${hud.totalHistoricalCount}`}
+              >
+                {hud.discoveredHistoricalIds.length}/{hud.totalHistoricalCount}
+              </div>
+            </div>
+
+            <div className="px-2.5 sm:px-3.5 py-1 sm:py-2 rounded-lg bg-[#FAF5E8]/95 border-2 border-[#1E1B18] shadow-[0_3px_0_#1E1B18] min-w-0 max-w-full sm:min-w-[225px]">
+              <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-extrabold text-[#1E1B18]">
+                <span className="truncate">
+                  <span className="text-[#174E3B] mr-1">
+                    {isEn
+                      ? `${hud.mapName} (${story.childNameEn})`
+                      : `${hud.mapNameBn} (${story.childNameBn})`}
+                  </span>
+                  <span className="text-[#5C5042] mx-0.5">·</span>
+                  <span>{isEn ? hud.districtName : hud.districtNameBn}</span>
+                </span>
+                <span className="font-mono-num shrink-0">
+                  {hud.distanceTiles} {isEn ? 'm' : 'মি'}
+                </span>
+              </div>
+              <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px] font-bold text-[#5C5042]">
+                <span>{isEn ? 'Afternoon Path' : 'বিকেলের পথ'}</span>
+                {hud.platinumUnlocked ? (
+                  <span className="font-extrabold text-[#174E3B]">
+                    {isEn ? 'Platinum' : 'প্ল্যাটিনাম'}
+                  </span>
+                ) : (
+                  <span className="font-mono-num">
+                    {isEn ? `Pt ${platinumPct.toFixed(1)}%` : `প্ল্যাটিনাম ${platinumPct.toFixed(1)}%`}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 pointer-events-auto">
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleMute();
-              }}
-              aria-label={muted ? 'Unmute sound (M)' : 'Mute sound (M)'}
-              title={muted ? 'Unmute (M)' : 'Mute (M)'}
-              className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#FFFDF7] hover:bg-amber-50 border-2 border-zinc-900 shadow-[0_3px_0_#18181B] flex items-center justify-center cursor-pointer text-zinc-900"
-            >
-              {muted ? (
-                <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.2">
-                  <path d="M11 5L6 9H2v6h4l5 4V5z" strokeLinejoin="round" />
-                  <line x1="23" y1="9" x2="17" y2="15" />
-                  <line x1="17" y1="9" x2="23" y2="15" />
-                </svg>
-              ) : (
-                <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.2">
-                  <path d="M11 5L6 9H2v6h4l5 4V5z" strokeLinejoin="round" />
-                  <path d="M15.5 8.5a5 5 0 0 1 0 7" strokeLinecap="round" />
-                  <path d="M19 5a9 9 0 0 1 0 14" strokeLinecap="round" />
-                </svg>
-              )}
-            </button>
+          {/* Top-right: Active Powerups + Balance + Mute + Pause */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
+            {hud.doubleCoinsTimer > 0 && (
+              <div
+                role="status"
+                className="flex flex-col justify-center px-2.5 py-1 rounded-lg bg-[#174E3B] text-[#F5EEDB] border-2 border-[#1E1B18] shadow-[0_3px_0_#1E1B18] min-w-[74px]"
+              >
+                <div className="flex items-center justify-between gap-1.5 text-[11px] font-extrabold leading-tight">
+                  <span>{isEn ? '2X COINS' : '২X কয়েন'}</span>
+                  <span className="font-mono-num">{Math.ceil(hud.doubleCoinsTimer)}s</span>
+                </div>
+                <div className="mt-1 h-1 w-full rounded-full bg-[#1E1B18]/40 overflow-hidden">
+                  <div
+                    className="h-full bg-[#E2B43B] origin-left"
+                    style={{ transform: `scaleX(${Math.min(1, hud.doubleCoinsTimer / POWERUP_DURATION_SEC)})` }}
+                  />
+                </div>
+              </div>
+            )}
 
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onPause();
-              }}
-              aria-label="Pause race (P)"
-              title="Pause (P)"
-              className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-[#FFFDF7] hover:bg-amber-50 border-2 border-zinc-900 shadow-[0_3px_0_#18181B] flex items-center justify-center cursor-pointer text-zinc-900"
+            {hud.magnetTimer > 0 && (
+              <div
+                role="status"
+                className="flex flex-col justify-center px-2.5 py-1 rounded-lg bg-[#E2B43B] text-[#1E1B18] border-2 border-[#1E1B18] shadow-[0_3px_0_#1E1B18] min-w-[80px]"
+              >
+                <div className="flex items-center justify-between gap-1.5 text-[11px] font-extrabold leading-tight">
+                  <span>{isEn ? 'MAGNET' : 'চুম্বক'}</span>
+                  <span className="font-mono-num">{Math.ceil(hud.magnetTimer)}s</span>
+                </div>
+                <div className="mt-1 h-1 w-full rounded-full bg-[#1E1B18]/25 overflow-hidden">
+                  <div
+                    className="h-full bg-[#A84432] origin-left"
+                    style={{ transform: `scaleX(${Math.min(1, hud.magnetTimer / POWERUP_DURATION_SEC)})` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div
+              className={`hidden md:flex flex-col justify-center px-3 py-1.5 rounded-lg border-2 border-[#1E1B18] shadow-[0_3px_0_#1E1B18] min-w-[138px] ${
+                isStumbling ? 'bg-[#FAF0EE]' : 'bg-[#FAF5E8]/95'
+              }`}
+              aria-label={`${isEn ? 'Balance' : 'ভারসাম্য'} ${balancePct}%`}
             >
-              <svg viewBox="0 0 24 24" className="w-5 h-5" fill="currentColor">
-                <rect x="6" y="5" width="4" height="14" rx="1" />
-                <rect x="14" y="5" width="4" height="14" rx="1" />
-              </svg>
-            </button>
+              <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
+                <span className={isStumbling ? 'text-[#A84432]' : 'text-[#5C5042]'}>
+                  {isStumbling
+                    ? isEn
+                      ? 'Recovering'
+                      : 'উঠে দাঁড়ানো'
+                    : isEn
+                      ? 'Balance'
+                      : 'ভারসাম্য'}
+                </span>
+                <span className="font-mono-num text-[#1E1B18]">{balancePct}%</span>
+              </div>
+              <div className="mt-1 h-1.5 w-full rounded-full bg-[#EAE0C8] border border-[#1E1B18] overflow-hidden">
+                <div
+                  className={`h-full origin-left ${isStumbling ? 'bg-[#A84432]' : 'bg-[#174E3B]'}`}
+                  style={{ transform: `scaleX(${balancePct / 100})` }}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleMute();
+                }}
+                aria-label={
+                  muted
+                    ? isEn
+                      ? 'Sound Off (M)'
+                      : 'শব্দ বন্ধ (M)'
+                    : isEn
+                      ? 'Sound On (M)'
+                      : 'শব্দ চালু (M)'
+                }
+                className={`px-2.5 sm:px-3 h-9 sm:h-10 rounded-lg border-2 border-[#1E1B18] shadow-[0_3px_0_#1E1B18] flex items-center justify-center cursor-pointer text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${
+                  muted
+                    ? 'bg-[#B5332A] text-[#F5EEDB]'
+                    : 'bg-[#FAF5E8] hover:bg-[#EAE0C8] text-[#1E1B18]'
+                }`}
+              >
+                {muted
+                  ? isEn
+                    ? 'Sound Off'
+                    : 'শব্দ বন্ধ'
+                  : isEn
+                    ? 'Sound On'
+                    : 'শব্দ চালু'}
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                data-pause="true"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onPause();
+                }}
+                aria-label={isEn ? 'Pause (P)' : 'বিরতি (P)'}
+                className="px-2.5 sm:px-3.5 h-9 sm:h-10 rounded-lg bg-[#E2B43B] hover:bg-[#D1A229] border-2 border-[#1E1B18] shadow-[0_3px_0_#1E1B18] flex items-center justify-center cursor-pointer text-[11px] sm:text-xs font-extrabold text-[#1E1B18] whitespace-nowrap"
+              >
+                {isEn ? 'Pause' : 'বিরতি'}
+              </button>
+            </div>
           </div>
+        </div>
+
+        {/* Transient sky-band notifications */}
+        <div className="mt-2.5 flex flex-col items-center gap-2">
+          {isStumbling && (
+            <div className="md:hidden px-3 py-1 rounded-lg bg-[#B5332A] text-[#F5EEDB] border-2 border-[#1E1B18] shadow-[0_2px_0_#1E1B18] text-xs font-bold font-mono-num">
+              {isEn ? `Recovering (${balancePct}%)` : `উঠে দাঁড়ানো (${balancePct}%)`}
+            </div>
+          )}
+
+          {hud.achievementToast && (
+            <div
+              role="status"
+              className="max-w-md w-full px-4 py-2.5 rounded-lg bg-[#FAF5E8] border-2 border-[#1E1B18] shadow-[0_4px_0_#1E1B18] text-left"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-display font-extrabold text-sm sm:text-base text-[#1E1B18]">
+                  {hud.achievementToast.title}
+                </span>
+                <span className="text-[11px] font-extrabold text-[#174E3B] whitespace-nowrap">
+                  {hud.achievementToast.badge}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs font-semibold text-[#5C5042] leading-snug">
+                {hud.achievementToast.subtitle}
+              </p>
+            </div>
+          )}
+
+          {hud.landmarkToast && (
+            <div
+              role="status"
+              className="max-w-md w-full px-4 py-2 rounded-lg bg-[#FAF5E8] border-2 border-[#1E1B18] shadow-[0_4px_0_#1E1B18] text-left"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-display font-extrabold text-sm sm:text-base text-[#1E1B18]">
+                  {hud.landmarkToast.name}
+                </span>
+                {hud.landmarkToast.badge && (
+                  <span className="text-[11px] font-extrabold text-[#174E3B] whitespace-nowrap">
+                    {hud.landmarkToast.badge}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs font-medium text-[#5C5042] leading-snug">
+                {hud.landmarkToast.history}
+              </p>
+            </div>
+          )}
+
+          {hud.caption && (
+            <div
+              role="status"
+              className={`max-w-md px-4 py-1.5 rounded-lg border-2 border-[#1E1B18] shadow-[0_3px_0_#1E1B18] text-center text-xs sm:text-sm font-bold ${
+                hud.caption.kind === 'DEADLY'
+                  ? 'bg-[#B5332A] text-[#F5EEDB]'
+                  : hud.caption.kind === 'STUMBLE'
+                    ? 'bg-[#E2B43B] text-[#1E1B18]'
+                    : 'bg-[#174E3B] text-[#F5EEDB]'
+              }`}
+            >
+              {hud.caption.text}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Transient sky-band notifications: stay in upper ~35% sky so road, obstacles & player stay unobstructed */}
-      <div className="mt-2.5 flex flex-col items-center gap-2">
-        {isStumbling && (
-          <div className="md:hidden px-3 py-1 rounded-lg bg-[#D92638] text-[#FFFDF7] border-2 border-zinc-900 shadow-[0_2px_0_#18181B] text-xs font-bold font-mono-num">
-            Bounce-Back ({balancePct}%)
-          </div>
-        )}
-
-        {hud.achievementToast && (
-          <div
-            role="status"
-            className="max-w-md w-full px-4 py-2.5 rounded-xl bg-gradient-to-r from-slate-100 via-sky-50 to-amber-50 border-2 border-zinc-900 shadow-[0_4px_0_#18181B] text-left"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <span className="font-display font-extrabold text-sm sm:text-base text-zinc-900">
-                {hud.achievementToast.title}
+      {/* Real-Game On-Screen Control Pad (visible during active gameplay when enabled) */}
+      {hud.phase === 'playing' && showControls && (
+        <div
+          className="w-full flex items-end justify-between gap-2 sm:gap-4 pb-1 sm:pb-2"
+          data-testid="game-controls-pad"
+        >
+          {/* Left Side: Lane Switching Arrows */}
+          <div className="pointer-events-auto flex items-center gap-2 sm:gap-2.5">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-control="left"
+              aria-label={isEn ? 'Move Left Lane (A)' : 'বাম লেনে যান (A)'}
+              onPointerDown={(e) => fireControl(e, 'left')}
+              className={`w-12 h-12 min-[380px]:w-14 min-[380px]:h-14 sm:w-16 sm:h-16 rounded-xl border-2 border-[#1E1B18] flex flex-col items-center justify-center cursor-pointer select-none transition-transform ${
+                activeControlKey === 'left'
+                  ? 'bg-[#E2B43B] translate-y-0.5 shadow-[0_1px_0_#1E1B18]'
+                  : 'bg-[#FAF5E8]/92 hover:bg-[#EAE0C8] shadow-[0_4px_0_#1E1B18]'
+              }`}
+            >
+              <svg viewBox="0 0 24 24" className="w-5 h-5 sm:w-6 sm:h-6 text-[#1E1B18]" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M15 18l-6-6 6-6" />
+              </svg>
+              <span className="text-[9px] sm:text-[10px] font-extrabold text-[#5C5042] leading-none">
+                {isEn ? 'LEFT' : 'বাম'}
               </span>
-              <span className="px-2 py-0.5 rounded bg-[#0284C7] text-white text-[10px] font-extrabold whitespace-nowrap">
-                {hud.achievementToast.badge}
-              </span>
-            </div>
-            <p className="mt-0.5 text-xs font-semibold text-zinc-700 leading-snug">
-              {hud.achievementToast.subtitle}
-            </p>
-          </div>
-        )}
+            </button>
 
-        {hud.landmarkToast && (
-          <div
-            role="status"
-            className="max-w-md w-full px-4 py-2 rounded-xl bg-[#FFFDF7] border-2 border-zinc-900 shadow-[0_4px_0_#18181B] text-left"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <span className="font-display font-extrabold text-sm sm:text-base text-zinc-900">
-                {hud.landmarkToast.name}
+            <button
+              type="button"
+              tabIndex={-1}
+              data-control="right"
+              aria-label={isEn ? 'Move Right Lane (D)' : 'ডান লেনে যান (D)'}
+              onPointerDown={(e) => fireControl(e, 'right')}
+              className={`w-12 h-12 min-[380px]:w-14 min-[380px]:h-14 sm:w-16 sm:h-16 rounded-xl border-2 border-[#1E1B18] flex flex-col items-center justify-center cursor-pointer select-none transition-transform ${
+                activeControlKey === 'right'
+                  ? 'bg-[#E2B43B] translate-y-0.5 shadow-[0_1px_0_#1E1B18]'
+                  : 'bg-[#FAF5E8]/92 hover:bg-[#EAE0C8] shadow-[0_4px_0_#1E1B18]'
+              }`}
+            >
+              <svg viewBox="0 0 24 24" className="w-5 h-5 sm:w-6 sm:h-6 text-[#1E1B18]" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M9 18l6-6-6-6" />
+              </svg>
+              <span className="text-[9px] sm:text-[10px] font-extrabold text-[#5C5042] leading-none">
+                {isEn ? 'RIGHT' : 'ডান'}
               </span>
-              {hud.landmarkToast.badge && (
-                <span className="text-[11px] font-extrabold text-[#059669] whitespace-nowrap">
-                  {hud.landmarkToast.badge}
-                </span>
-              )}
-            </div>
-            <p className="mt-0.5 text-xs font-medium text-zinc-700 leading-snug">
-              {hud.landmarkToast.history}
-            </p>
+            </button>
           </div>
-        )}
 
-        {hud.caption && (
-          <div
-            role="status"
-            className={`max-w-md px-4 py-1.5 rounded-xl border-2 border-zinc-900 shadow-[0_3px_0_#18181B] text-center text-xs sm:text-sm font-bold ${
-              hud.caption.kind === 'DEADLY'
-                ? 'bg-[#D92638] text-[#FFFDF7]'
-                : hud.caption.kind === 'STUMBLE'
-                  ? 'bg-[#F59E0B] text-zinc-900'
-                  : 'bg-[#059669] text-[#FFFDF7]'
-            }`}
-          >
-            {hud.caption.text}
+          {/* Right Side: Fast Drop & High Jump Action Buttons */}
+          <div className="pointer-events-auto flex items-end gap-2 sm:gap-2.5">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-control="fall"
+              aria-label={isEn ? 'Fast Drop (S)' : 'দ্রুত নামুন (S)'}
+              onPointerDown={(e) => fireControl(e, 'fall')}
+              className={`w-12 h-12 min-[380px]:w-13 min-[380px]:h-13 sm:w-14 sm:h-14 rounded-xl border-2 border-[#1E1B18] flex flex-col items-center justify-center cursor-pointer select-none transition-transform ${
+                activeControlKey === 'fall'
+                  ? 'bg-[#E2B43B] translate-y-0.5 shadow-[0_1px_0_#1E1B18]'
+                  : 'bg-[#FAF5E8]/92 hover:bg-[#EAE0C8] shadow-[0_4px_0_#1E1B18]'
+              }`}
+            >
+              <svg viewBox="0 0 24 24" className="w-5 h-5 text-[#1E1B18]" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+              <span className="text-[9px] font-extrabold text-[#5C5042] leading-none">
+                {isEn ? 'DROP' : 'নামা'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              data-control="jump"
+              aria-label={isEn ? 'High Jump (Space / W)' : 'উঁচু লাফ (Space / W)'}
+              onPointerDown={(e) => fireControl(e, 'jump')}
+              className={`w-14 h-14 min-[380px]:w-16 min-[380px]:h-16 sm:w-[72px] sm:h-[72px] rounded-xl border-2 border-[#1E1B18] flex flex-col items-center justify-center cursor-pointer select-none transition-transform ${
+                activeControlKey === 'jump'
+                  ? 'bg-[#A84432] translate-y-0.5 shadow-[0_1px_0_#1E1B18] text-[#F5EEDB]'
+                  : 'bg-[#174E3B]/95 hover:bg-[#113B2C] shadow-[0_4px_0_#1E1B18] text-[#F5EEDB]'
+              }`}
+            >
+              <svg viewBox="0 0 24 24" className="w-6 h-6 sm:w-7 sm:h-7" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M18 15l-6-6-6 6" />
+              </svg>
+              <span className="text-[10px] font-extrabold leading-none">
+                {isEn ? 'JUMP' : 'লাফ'}
+              </span>
+            </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

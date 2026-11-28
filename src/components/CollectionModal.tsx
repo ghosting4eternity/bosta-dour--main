@@ -1,16 +1,33 @@
+import {
+  COSMETIC_CATALOG,
+  SHOP_CATEGORY_LABELS,
+  type ShopActionResult,
+} from '../game/cosmetics';
+import { CATEGORY_EN_LABELS, COSMETIC_EN_COPY, type Language } from '../game/i18n';
 import { MAP_IDS, MAPS } from '../game/maps';
 import type { HudSnapshot } from '../game/types';
+import { CosmeticPreview } from './CosmeticPreview';
 
 interface CollectionModalProps {
   open: boolean;
+  lang: Language;
   hud: HudSnapshot;
   onClose: () => void;
+  onEquipCosmetic: (itemId: string) => ShopActionResult;
 }
 
-export function CollectionModal({ open, hud, onClose }: CollectionModalProps) {
+export function CollectionModal({
+  open,
+  lang,
+  hud,
+  onClose,
+  onEquipCosmetic,
+}: CollectionModalProps) {
   if (!open) return null;
 
+  const isEn = lang === 'en';
   const discoveredSet = new Set(hud.discoveredHistoricalIds);
+  const ownedSet = new Set(hud.ownedCosmeticIds);
   const lifetimeRounded = Math.floor(hud.lifetimeDistanceMetres);
   const progressPct = Math.min(
     100,
@@ -19,258 +36,235 @@ export function CollectionModal({ open, hud, onClose }: CollectionModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-zinc-950/60"
+      className="fixed inset-0 z-40 flex items-center justify-center p-1.5 min-[380px]:p-3 sm:p-5 bg-[#1E1B18]/55 animate-hb-fade"
       role="dialog"
       aria-modal="true"
       aria-labelledby="collection-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl bg-[#FFFDF7] border-2 border-zinc-900 shadow-[0_6px_0_#18181B] overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3.5 bg-[#FFF6E0] border-b-2 border-zinc-900 shrink-0">
-          <div>
+      <div className="w-full max-w-4xl max-h-[94vh] flex flex-col rounded-xl hb-paper-surface border-2 border-[#1E1B18] shadow-[0_6px_0_#1E1B18] overflow-hidden animate-hb-panel">
+        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-5 py-3.5 bg-[#EAE0C8] border-b border-[#1E1B18]/25 shrink-0">
+          <div className="min-w-0">
             <h2
               id="collection-modal-title"
-              className="font-display font-extrabold text-lg sm:text-xl text-zinc-900"
+              className="font-bengali-display font-bold text-lg sm:text-2xl text-[#1E1B18] leading-snug"
             >
-              Coins, Heritage & Platinum Milestone
+              {isEn ? 'My Collection' : 'আমার সংগ্রহ'}
             </h2>
-            <p className="text-xs font-semibold text-zinc-600">
-              Explore all 3 cities · Collect Heritage Coins at landmarks · Reach 916,000m on foot
+            <p className="text-[11px] sm:text-xs font-semibold text-[#5C5042]">
+              {isEn
+                ? 'Unlocked sacks, outfits, historical coins & Platinum milestone'
+                : 'সংগৃহীত বস্তা, পোশাক, ঐতিহাসিক মুদ্রা ও প্ল্যাটিনাম মাইলফলক'}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close collection modal"
-            className="px-3 py-1.5 rounded-lg bg-[#FFFDF7] hover:bg-zinc-100 border-2 border-zinc-900 shadow-[0_2px_0_#18181B] text-xs font-extrabold text-zinc-900 cursor-pointer"
+            aria-label={isEn ? 'Close collection' : 'আমার সংগ্রহ বন্ধ করুন'}
+            className="px-3 sm:px-3.5 py-1.5 rounded-lg bg-[#F5EEDB] hover:bg-[#FAF5E8] border border-[#1E1B18] shadow-[0_2px_0_#1E1B18] text-xs font-extrabold text-[#1E1B18] cursor-pointer shrink-0 min-h-[36px]"
           >
-            Close
+            {isEn ? 'Close' : 'বন্ধ করি'}
           </button>
         </div>
 
-        {/* Scrollable Content */}
-        <div className="overflow-y-auto p-4 sm:p-5 space-y-5">
-          {/* Platinum 916,000m Milestone Card */}
+        <div className="hb-kantha-rule shrink-0" aria-hidden="true" />
+
+        <div className="overflow-y-auto touch-pan-y overscroll-contain p-3 sm:p-5 space-y-5">
+          <section aria-label={isEn ? 'Outfits & Sacks' : 'পোশাক ও বস্তা সংগ্রহ'} className="space-y-3">
+            <h3 className="font-bengali-display font-bold text-base text-[#1E1B18]">
+              {isEn
+                ? `Sacks & Outfits (${hud.ownedCosmeticIds.length}/${COSMETIC_CATALOG.length})`
+                : `বস্তা ও সাজ-পোশাক (${hud.ownedCosmeticIds.length}/${COSMETIC_CATALOG.length})`}
+            </h3>
+
+            {SHOP_CATEGORY_LABELS.map((cat) => {
+              const items = COSMETIC_CATALOG.filter((item) => item.category === cat.id);
+              return (
+                <div key={cat.id} className="space-y-2">
+                  <div className="text-xs font-extrabold text-[#174E3B]">
+                    {isEn ? CATEGORY_EN_LABELS[cat.id] : cat.labelBn}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    {items.map((item) => {
+                      const owned = ownedSet.has(item.id);
+                      const equipped = hud.equippedCosmetics[item.category] === item.id;
+                      const statusLabel = equipped
+                        ? isEn
+                          ? 'Equipped'
+                          : 'পরা আছে'
+                        : owned
+                          ? isEn
+                            ? 'Collected'
+                            : 'সংগৃহীত'
+                          : isEn
+                            ? 'Locked'
+                            : 'লক করা';
+
+                      return (
+                        <div
+                          key={item.id}
+                          className={`p-2.5 rounded-xl border-2 flex flex-col justify-between ${
+                            equipped
+                              ? 'bg-[#EAE0C8] border-[#1E1B18]'
+                              : owned
+                                ? 'bg-[#FAF5E8] border-[#1E1B18]'
+                                : 'bg-[#EAE0C8]/55 border-[#1E1B18]/30 opacity-85'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <div className="rounded-lg bg-[#F5EEDB] border border-[#1E1B18]/25 p-0.5 shrink-0">
+                              <CosmeticPreview highlightItemId={item.id} width={52} height={60} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-display font-extrabold text-xs sm:text-sm text-[#1E1B18] truncate">
+                                {isEn ? COSMETIC_EN_COPY[item.id]?.nameEn ?? item.nameBn : item.nameBn}
+                              </div>
+                              <span
+                                className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold border ${
+                                  equipped
+                                    ? 'bg-[#174E3B] text-[#F5EEDB] border-[#1E1B18]'
+                                    : owned
+                                      ? 'bg-[#B48A3E]/25 text-[#1E1B18] border-[#1E1B18]/30'
+                                      : 'bg-[#F5EEDB] text-[#5C5042] border-[#1E1B18]/25'
+                                }`}
+                              >
+                                {statusLabel}
+                              </span>
+                            </div>
+                          </div>
+
+                          {owned && !equipped && (
+                            <button
+                              type="button"
+                              onClick={() => onEquipCosmetic(item.id)}
+                              className="mt-2 w-full py-1 rounded-lg bg-[#174E3B] hover:bg-[#113B2C] text-[#F5EEDB] text-[11px] font-extrabold border border-[#1E1B18] cursor-pointer"
+                            >
+                              {isEn ? 'Equip' : 'পরুন'}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+
           <section
-            aria-label="Platinum Distance Milestone"
-            className={`p-4 rounded-xl border-2 border-zinc-900 ${
-              hud.platinumUnlocked
-                ? 'bg-gradient-to-r from-slate-100 via-sky-50 to-amber-50 shadow-[0_4px_0_#18181B]'
-                : 'bg-slate-50'
-            }`}
+            aria-label={isEn ? 'Platinum Distance Milestone' : 'প্ল্যাটিনাম দূরত্ব মাইলফলক'}
+            className="p-4 rounded-xl border-2 border-[#1E1B18]/80 bg-[#FAF5E8]"
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                {/* Platinum Crest SVG */}
-                <svg viewBox="0 0 48 48" className="w-12 h-12 shrink-0" aria-hidden="true">
-                  <polygon
-                    points="24,3 42,13 42,35 24,45 6,35 6,13"
-                    fill={hud.platinumUnlocked ? '#E2E8F0' : '#D4D4D8'}
-                    stroke="#18181B"
-                    strokeWidth="2.5"
-                  />
-                  <polygon
-                    points="24,8 37,16 37,32 24,40 11,32 11,16"
-                    fill={hud.platinumUnlocked ? '#F8FAFC' : '#E4E4E7'}
-                    stroke={hud.platinumUnlocked ? '#0284C7' : '#71717A'}
-                    strokeWidth="1.8"
-                  />
-                  <polygon
-                    points="24,14 29,24 24,34 19,24"
-                    fill={hud.platinumUnlocked ? '#38BDF8' : '#A1A1AA'}
-                    stroke="#18181B"
-                    strokeWidth="1.6"
-                  />
-                </svg>
-
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-display font-extrabold text-base sm:text-lg text-zinc-900">
-                      Platinum Distance Badge
-                    </h3>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider border border-zinc-900 ${
-                        hud.platinumUnlocked
-                          ? 'bg-[#0284C7] text-white'
-                          : 'bg-zinc-200 text-zinc-700'
-                      }`}
-                    >
-                      {hud.platinumUnlocked ? 'Unlocked' : 'Locked · Distance Only'}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-xs font-medium text-zinc-600">
-                    Awarded exclusively for surpassing{' '}
-                    <span className="font-mono-num font-bold text-zinc-900">
-                      {hud.platinumThresholdMetres.toLocaleString()} m
-                    </span>{' '}
-                    (916 km) of genuine distance travelled across Dhaka, Chattagram & Sylhet.
-                  </p>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-bengali-display font-bold text-base text-[#1E1B18]">
+                    {isEn ? 'Platinum Distance Badge' : 'প্ল্যাটিনাম দূরত্ব ব্যাজ'}
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-extrabold border border-[#1E1B18] ${
+                      hud.platinumUnlocked
+                        ? 'bg-[#174E3B] text-[#F5EEDB]'
+                        : 'bg-[#F5EEDB] text-[#5C5042]'
+                    }`}
+                  >
+                    {hud.platinumUnlocked
+                      ? isEn
+                        ? 'Collected'
+                        : 'সংগৃহীত'
+                      : isEn
+                        ? 'Locked'
+                        : 'লক করা'}
+                  </span>
                 </div>
+                <p className="mt-0.5 text-xs font-semibold text-[#5C5042]">
+                  {isEn ? (
+                    <>
+                      Unlocked after travelling over{' '}
+                      <span className="font-mono-num font-extrabold text-[#1E1B18]">
+                        {hud.platinumThresholdMetres.toLocaleString()} m
+                      </span>{' '}
+                      across Dhaka, Chattagram & Sylhet.
+                    </>
+                  ) : (
+                    <>
+                      ঢাকা, চট্টগ্রাম ও সিলেটে মোট{' '}
+                      <span className="font-mono-num font-extrabold text-[#1E1B18]">
+                        {hud.platinumThresholdMetres.toLocaleString()} মিটার
+                      </span>{' '}
+                      দূরত্ব অতিক্রম করলে আনলক হয়।
+                    </>
+                  )}
+                </p>
               </div>
-
-              <div className="text-left sm:text-right shrink-0">
-                <div className="font-mono-num text-base sm:text-lg font-extrabold text-zinc-900">
-                  {lifetimeRounded.toLocaleString()}m
-                </div>
-                <div className="font-mono-num text-[11px] font-bold text-zinc-500">
-                  / {hud.platinumThresholdMetres.toLocaleString()}m ({progressPct.toFixed(2)}%)
-                </div>
+              <div className="text-left sm:text-right font-mono-num text-sm font-extrabold text-[#1E1B18]">
+                {lifetimeRounded.toLocaleString()} / {hud.platinumThresholdMetres.toLocaleString()}{' '}
+                {isEn ? 'm' : 'মি'} ({progressPct.toFixed(2)}%)
               </div>
             </div>
-
-            <div className="mt-3 h-2.5 w-full rounded-full bg-zinc-200 border border-zinc-900 overflow-hidden">
+            <div className="mt-2.5 h-2.5 w-full rounded-full bg-[#F5EEDB] border border-[#1E1B18] overflow-hidden">
               <div
-                className={`h-full transition-all ${
-                  hud.platinumUnlocked ? 'bg-[#0284C7]' : 'bg-[#059669]'
-                }`}
+                className="h-full bg-[#174E3B]"
                 style={{ width: `${Math.max(hud.platinumUnlocked ? 100 : 1.5, progressPct)}%` }}
               />
             </div>
           </section>
 
-          {/* Four Coin Types Guide */}
-          <section aria-label="Collectible Coin Types">
-            <h3 className="font-display font-extrabold text-sm uppercase tracking-wider text-zinc-700 mb-2">
-              Collectible Coin System
+          <section aria-label={isEn ? 'Heritage Coins' : 'ঐতিহ্য মুদ্রা সংগ্রহ'}>
+            <h3 className="font-bengali-display font-bold text-base text-[#1E1B18] mb-2">
+              {isEn
+                ? `Heritage Coins (${hud.discoveredHistoricalIds.length}/${hud.totalHistoricalCount})`
+                : `ঐতিহ্য মুদ্রা (${hud.discoveredHistoricalIds.length}/${hud.totalHistoricalCount})`}
             </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {/* General Coin */}
-              <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-amber-50/70 border-2 border-zinc-900">
-                <svg viewBox="0 0 28 28" className="w-8 h-8 shrink-0" aria-hidden="true">
-                  <circle cx="14" cy="14" r="11" fill="#F59E0B" stroke="#18181B" strokeWidth="2" />
-                  <circle cx="14" cy="14" r="7.5" fill="#FDE68A" stroke="#B45309" strokeWidth="1.2" />
-                  <circle cx="14" cy="14" r="2.5" fill="#059669" />
-                </svg>
-                <div className="text-xs">
-                  <div className="font-extrabold text-zinc-900">General Coin</div>
-                  <p className="text-zinc-600 leading-snug">
-                    +1 Coin (+2 under 2X). Pulled smoothly by Magnet. Used to Bounce Back!
-                  </p>
-                </div>
-              </div>
-
-              {/* Historical Coin */}
-              <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-rose-50/70 border-2 border-zinc-900">
-                <svg viewBox="0 0 28 28" className="w-8 h-8 shrink-0" aria-hidden="true">
-                  <polygon
-                    points="14,2 22,5 26,14 22,23 14,26 6,23 2,14 6,5"
-                    fill="#B45309"
-                    stroke="#18181B"
-                    strokeWidth="2"
-                  />
-                  <circle cx="14" cy="14" r="7" fill="#D92638" stroke="#FCD34D" strokeWidth="1.5" />
-                  <polygon points="14,9 16,13 20,14 16,15 14,19 12,15 8,14 12,13" fill="#FFFDF7" />
-                </svg>
-                <div className="text-xs">
-                  <div className="font-extrabold text-zinc-900">Historical Heritage Coin</div>
-                  <p className="text-zinc-600 leading-snug">
-                    +2 Gold at landmark gates. Rare & immune to 2X multiplier and Magnet.
-                  </p>
-                </div>
-              </div>
-
-              {/* 2X Coin */}
-              <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-blue-50/70 border-2 border-zinc-900">
-                <svg viewBox="0 0 28 28" className="w-8 h-8 shrink-0" aria-hidden="true">
-                  <circle cx="14" cy="14" r="11" fill="#2563EB" stroke="#18181B" strokeWidth="2" />
-                  <circle cx="14" cy="14" r="8" fill="#1D4ED8" stroke="#FCD34D" strokeWidth="1.4" />
-                  <text
-                    x="14"
-                    y="17.5"
-                    textAnchor="middle"
-                    fill="#FFFDF7"
-                    fontSize="9.5"
-                    fontWeight="900"
-                  >
-                    2X
-                  </text>
-                </svg>
-                <div className="text-xs">
-                  <div className="font-extrabold text-zinc-900">2X Multiplier Coin</div>
-                  <p className="text-zinc-600 leading-snug">
-                    Doubles General Coin collection for 10 seconds across all lanes.
-                  </p>
-                </div>
-              </div>
-
-              {/* Magnet Coin */}
-              <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-teal-50/70 border-2 border-zinc-900">
-                <svg viewBox="0 0 28 28" className="w-8 h-8 shrink-0" aria-hidden="true">
-                  <circle cx="14" cy="14" r="11" fill="#0D9488" stroke="#18181B" strokeWidth="2" />
-                  <path
-                    d="M9.5 10 v5 a4.5 4.5 0 0 0 9 0 v-5"
-                    fill="none"
-                    stroke="#DC2626"
-                    strokeWidth="3.2"
-                    strokeLinecap="round"
-                  />
-                  <rect x="8" y="8.5" width="3" height="2.8" fill="#E2E8F0" />
-                  <rect x="17" y="8.5" width="3" height="2.8" fill="#E2E8F0" />
-                </svg>
-                <div className="text-xs">
-                  <div className="font-extrabold text-zinc-900">Magnet Coin</div>
-                  <p className="text-zinc-600 leading-snug">
-                    Pulls nearby General Coins smoothly toward your sack for 10 seconds.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* Historical Heritage Coin Album */}
-          <section aria-label="Historical Heritage Coins">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="font-display font-extrabold text-sm uppercase tracking-wider text-zinc-700">
-                Historical Heritage Coins ({hud.discoveredHistoricalIds.length}/
-                {hud.totalHistoricalCount})
-              </h3>
-            </div>
 
             <div className="space-y-3">
               {MAP_IDS.map((mapId) => {
                 const mapDef = MAPS[mapId];
                 return (
                   <div key={mapId} className="space-y-1.5">
-                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-zinc-900">
-                      <span className="font-bengali text-[#059669]">{mapDef.nameBn}</span>
-                      <span>{mapDef.name}</span>
+                    <div className="text-xs font-extrabold text-[#1E3148]">
+                      {isEn ? mapDef.name : mapDef.nameBn}
                     </div>
-
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {mapDef.landmarks.map((lm) => {
                         const found = discoveredSet.has(lm.id);
                         return (
                           <div
                             key={lm.id}
-                            className={`p-2.5 rounded-xl border-2 transition-colors ${
+                            className={`p-2.5 rounded-xl border-2 ${
                               found
-                                ? 'bg-[#FFFDF7] border-zinc-900 shadow-[0_2px_0_#18181B]'
-                                : 'bg-zinc-100 border-zinc-400 text-zinc-500'
+                                ? 'bg-[#FAF5E8] border-[#1E1B18]'
+                                : 'bg-[#EAE0C8]/65 border-[#1E1B18]/30 text-[#5C5042]'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="text-xs font-extrabold truncate text-zinc-900">
-                                  {lm.name}
-                                </div>
-                                <div className="font-bengali text-[11px] font-bold text-[#059669] truncate">
-                                  {lm.nameBn}
-                                </div>
+                              <div className="font-display text-xs font-extrabold text-[#1E1B18] truncate">
+                                {isEn ? lm.name : lm.nameBn}
                               </div>
                               <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 border ${
+                                className={`px-2 py-0.5 rounded text-[10px] font-extrabold shrink-0 border ${
                                   found
-                                    ? 'bg-[#F59E0B] text-zinc-900 border-zinc-900'
-                                    : 'bg-zinc-200 text-zinc-600 border-zinc-400'
+                                    ? 'bg-[#174E3B] text-[#F5EEDB] border-[#1E1B18]'
+                                    : 'bg-[#F5EEDB] text-[#5C5042] border-[#1E1B18]/30'
                                 }`}
                               >
-                                {found ? 'Collected' : 'Undiscovered'}
+                                {found
+                                  ? isEn
+                                    ? 'Collected'
+                                    : 'সংগৃহীত'
+                                  : isEn
+                                    ? 'Locked'
+                                    : 'লক করা'}
                               </span>
                             </div>
-                            <p className="mt-1 text-[11px] leading-snug text-zinc-600">
+                            <p className="mt-1 text-[11px] leading-snug text-[#5C5042]">
                               {found
                                 ? lm.history
-                                : `Hop past ${lm.name} in ${mapDef.name} to collect this Heritage Coin.`}
+                                : isEn
+                                  ? `Find the Heritage Coin near ${lm.name} in ${mapDef.name}.`
+                                  : `${mapDef.nameBn} মাঠে ${lm.nameBn} গেটের পাশে ঐতিহ্য মুদ্রাটি খুঁজে নিন।`}
                             </p>
                           </div>
                         );

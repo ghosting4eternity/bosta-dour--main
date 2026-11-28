@@ -2,13 +2,6 @@ import { PALETTE } from '../palette';
 import { type PerspectiveCamera, projectPoint } from '../perspective';
 import type { CoinEntity } from '../types';
 
-/**
- * Original BOUNCE BACK collectible renderers for all 4 coin types:
- * 1. GENERAL (marigold alpona lotus medallion)
- * 2. HISTORICAL (crimson & heritage-brass octagonal landmark crest)
- * 3. DOUBLE_2X (cobalt & electric-gold "2X" multiplier shield)
- * 4. MAGNET (crimson & silver horseshoe magnet emblem)
- */
 export function drawBounceCoin(
   ctx: CanvasRenderingContext2D,
   cam: PerspectiveCamera,
@@ -27,9 +20,9 @@ export function drawBounceCoin(
   ctx.globalAlpha = alpha;
 
   // Ground contact shadow
-  ctx.fillStyle = 'rgba(24, 24, 27, 0.28)';
+  ctx.fillStyle = 'rgba(30, 27, 24, 0.26)';
   ctx.beginPath();
-  ctx.ellipse(shadow.x, shadow.y, 14 * sc, 5 * sc, 0, 0, Math.PI * 2);
+  ctx.ellipse(shadow.x, shadow.y, 13.5 * sc, 4.8 * sc, 0, 0, Math.PI * 2);
   ctx.fill();
 
   if (coin.kind === 'HISTORICAL') {
@@ -50,14 +43,20 @@ export function drawBounceCoin(
     return;
   }
 
-  // GENERAL COIN — Warm marigold medallion with alpona lotus diamond motif
+  // GENERAL COIN — Brass-gold Bangladeshi Taka coin with stamped edge bevel & Shapla lotus emblem
   const spinCos = Math.cos(timeSec * 4.2 + coin.groundX * 0.9);
-  const spinW = Math.max(4 * sc, Math.abs(spinCos) * 14.5 * sc);
+  const spinW = Math.max(4.5 * sc, Math.abs(spinCos) * 14.5 * sc);
   const radiusY = 14.5 * sc;
-  const lw = Math.max(1, 2.2 * sc);
+  const lw = Math.max(1, 2.0 * sc);
 
-  ctx.fillStyle = PALETTE.marigoldGold;
-  ctx.strokeStyle = PALETTE.ink;
+  // Subtle coin thickness bevel rim when turning
+  ctx.fillStyle = '#B45309';
+  ctx.beginPath();
+  ctx.ellipse(center.x + 1.8 * sc, center.y + 0.6 * sc, spinW, radiusY, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#F2B830';
+  ctx.strokeStyle = '#1E1B18';
   ctx.lineWidth = lw;
   ctx.beginPath();
   ctx.ellipse(center.x, center.y, spinW, radiusY, 0, 0, Math.PI * 2);
@@ -66,14 +65,14 @@ export function drawBounceCoin(
 
   if (spinW > 7 * sc) {
     ctx.strokeStyle = '#92400E';
-    ctx.lineWidth = Math.max(0.8, 1.4 * sc);
+    ctx.lineWidth = Math.max(0.8, 1.3 * sc);
     ctx.beginPath();
-    ctx.ellipse(center.x, center.y, spinW * 0.72, radiusY * 0.72, 0, 0, Math.PI * 2);
+    ctx.ellipse(center.x, center.y, spinW * 0.74, radiusY * 0.74, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    const petalX = spinW * 0.38;
+    const petalX = spinW * 0.36;
     const petalY = radiusY * 0.38;
-    ctx.fillStyle = PALETTE.emeraldGreen;
+    ctx.fillStyle = '#174E3B';
     ctx.beginPath();
     ctx.moveTo(center.x, center.y - petalY);
     ctx.lineTo(center.x + petalX, center.y);
@@ -82,13 +81,14 @@ export function drawBounceCoin(
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = PALETTE.chalkWhite;
+    // Upper-left sunlight glint
+    ctx.fillStyle = '#FFFDF7';
     ctx.beginPath();
     ctx.ellipse(
-      center.x - spinW * 0.28,
-      center.y - radiusY * 0.28,
-      2 * sc,
-      3.8 * sc,
+      center.x - spinW * 0.3,
+      center.y - radiusY * 0.3,
+      1.9 * sc,
+      3.6 * sc,
       -0.3,
       0,
       Math.PI * 2
@@ -109,18 +109,17 @@ function drawHistoricalCoin(
 ): void {
   const pulse = 1 + Math.sin(timeSec * 5 + seedX) * 0.08;
   const r = 19 * sc * pulse;
-  const lw = Math.max(1.2, 2.3 * sc);
+  const lw = Math.max(1.2, 2.1 * sc);
 
-  // Subtle heritage aura ring
-  ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
-  ctx.lineWidth = Math.max(1.2, 3 * sc);
+  ctx.strokeStyle = 'rgba(226, 180, 59, 0.55)';
+  ctx.lineWidth = Math.max(1.2, 2.8 * sc);
   ctx.beginPath();
   ctx.arc(x, y, r * 1.24, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Octagonal heritage brass-gold medallion
-  ctx.fillStyle = '#F59E0B';
-  ctx.strokeStyle = PALETTE.ink;
+  // Octagonal antique heritage brass medallion
+  ctx.fillStyle = '#E2B43B';
+  ctx.strokeStyle = '#1E1B18';
   ctx.lineWidth = lw;
   ctx.beginPath();
   for (let i = 0; i < 8; i++) {
@@ -134,18 +133,17 @@ function drawHistoricalCoin(
   ctx.fill();
   ctx.stroke();
 
-  // Inner terracotta-crimson seal
-  ctx.fillStyle = '#B91C1C';
+  ctx.fillStyle = '#A84432';
   ctx.beginPath();
   ctx.arc(x, y, r * 0.68, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // 4-point Mughal heritage star emblem
+  // 4-point Mughal heritage filigree star
   ctx.fillStyle = PALETTE.chalkWhite;
   ctx.beginPath();
   for (let i = 0; i < 8; i++) {
-    const sr = i % 2 === 0 ? r * 0.44 : r * 0.18;
+    const sr = i % 2 === 0 ? r * 0.44 : r * 0.17;
     const ang = (Math.PI / 4) * i - Math.PI / 2;
     const px = x + Math.cos(ang) * sr;
     const py = y + Math.sin(ang) * sr;
@@ -164,34 +162,31 @@ function drawDouble2XCoin(
   timeSec: number
 ): void {
   const r = 17.5 * sc;
-  const lw = Math.max(1.2, 2.3 * sc);
+  const lw = Math.max(1.2, 2.1 * sc);
   const orbitAng = timeSec * 4.5;
 
-  // Cobalt diamond-rimmed circular token
-  ctx.fillStyle = '#1D4ED8';
-  ctx.strokeStyle = PALETTE.ink;
+  ctx.fillStyle = '#1E3148';
+  ctx.strokeStyle = '#1E1B18';
   ctx.lineWidth = lw;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  ctx.strokeStyle = PALETTE.marigoldGold;
-  ctx.lineWidth = Math.max(1.2, 2.4 * sc);
+  ctx.strokeStyle = '#E2B43B';
+  ctx.lineWidth = Math.max(1.2, 2.2 * sc);
   ctx.beginPath();
   ctx.arc(x, y, r * 0.78, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Orbiting gold spark
-  ctx.fillStyle = PALETTE.marigoldGold;
+  ctx.fillStyle = '#E2B43B';
   ctx.beginPath();
-  ctx.arc(x + Math.cos(orbitAng) * r * 1.15, y + Math.sin(orbitAng) * r * 1.15, 3.2 * sc, 0, Math.PI * 2);
+  ctx.arc(x + Math.cos(orbitAng) * r * 1.15, y + Math.sin(orbitAng) * r * 1.15, 3.0 * sc, 0, Math.PI * 2);
   ctx.fill();
 
-  // Bold static "2X" emblem inside token
   if (sc > 0.24) {
     ctx.fillStyle = PALETTE.chalkWhite;
-    ctx.font = `900 ${Math.max(8, Math.round(14 * sc))}px "Bricolage Grotesque", sans-serif`;
+    ctx.font = `800 ${Math.max(8, Math.round(13.5 * sc))}px "JetBrains Mono", monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('2X', x, y + 0.5 * sc);
@@ -206,29 +201,26 @@ function drawMagnetCoin(
   timeSec: number
 ): void {
   const r = 17.5 * sc;
-  const lw = Math.max(1.2, 2.2 * sc);
+  const lw = Math.max(1.2, 2.1 * sc);
 
-  // Dark slate & emerald power token backing
-  ctx.fillStyle = '#0F172A';
-  ctx.strokeStyle = PALETTE.ink;
+  ctx.fillStyle = '#1E1B18';
+  ctx.strokeStyle = '#1E1B18';
   ctx.lineWidth = lw;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Pulsing magnetic field wave
   const wave = 1 + (Math.sin(timeSec * 6) * 0.12 + 0.12);
-  ctx.strokeStyle = 'rgba(20, 184, 166, 0.75)';
-  ctx.lineWidth = Math.max(1, 2 * sc);
+  ctx.strokeStyle = 'rgba(20, 184, 166, 0.72)';
+  ctx.lineWidth = Math.max(1, 1.9 * sc);
   ctx.beginPath();
   ctx.arc(x, y, r * 1.15 * wave, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Horseshoe magnet U-shape in crimson + silver pole tips
   const uR = r * 0.46;
-  ctx.strokeStyle = PALETTE.rickshawCrimson;
-  ctx.lineWidth = Math.max(2.5, 5.2 * sc);
+  ctx.strokeStyle = '#C8372D';
+  ctx.lineWidth = Math.max(2.4, 5 * sc);
   ctx.lineCap = 'butt';
   ctx.beginPath();
   ctx.arc(x, y + 1 * sc, uR, 0, Math.PI, false);
@@ -239,8 +231,8 @@ function drawMagnetCoin(
   ctx.stroke();
 
   ctx.fillStyle = '#E2E8F0';
-  const tipW = Math.max(2.5, 5.4 * sc);
-  const tipH = Math.max(2, 4.2 * sc);
+  const tipW = Math.max(2.4, 5.2 * sc);
+  const tipH = Math.max(2, 4 * sc);
   ctx.fillRect(x - uR - tipW * 0.5, y - uR * 1.15, tipW, tipH);
   ctx.fillRect(x + uR - tipW * 0.5, y - uR * 1.15, tipW, tipH);
 }

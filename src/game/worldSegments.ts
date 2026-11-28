@@ -1,6 +1,11 @@
 import { PALETTE } from './palette';
 import { mixHexColor, smoothstep } from './perspective';
-import type { DistrictSegmentDef, MapId } from './types';
+import type {
+  DistrictSegmentDef,
+  MapId,
+  RoadSurfaceStyle,
+  RouteBiome,
+} from './types';
 
 export interface SampledEnvironment {
   district: DistrictSegmentDef;
@@ -15,6 +20,17 @@ export interface SampledEnvironment {
   foliageColor: string;
   hillSlope: number;
   roadScale: number;
+  biome: RouteBiome;
+  roadSurface: RoadSurfaceStyle;
+  rainIntensity: number;
+  isRural: boolean;
+}
+
+export interface RouteBiomeSample {
+  biome: RouteBiome;
+  roadSurface: RoadSurfaceStyle;
+  rainIntensity: number;
+  isRural: boolean;
 }
 
 export const DHAKA_DISTRICTS: DistrictSegmentDef[] = [
@@ -22,7 +38,8 @@ export const DHAKA_DISTRICTS: DistrictSegmentDef[] = [
     id: 'dhaka_sadarghat',
     name: 'Sadarghat',
     nameBn: 'সদরঘাট',
-    subtitle: 'Buriganga Riverfront & Launch Terminal Heritage',
+    subtitle: 'Riverfront launch ghat, morning boats & riverside alleys',
+    subtitleBn: 'বুড়িগঙ্গার ঘাট, লঞ্চের ভোঁ আর নদীর পাড়ের গলি',
     startX: 0,
     endX: 60,
     skyTop: '#B9DCF2',
@@ -45,7 +62,8 @@ export const DHAKA_DISTRICTS: DistrictSegmentDef[] = [
     id: 'dhaka_old_dhaka',
     name: 'Old Dhaka',
     nameBn: 'পুরান ঢাকা',
-    subtitle: 'Lalbagh Mughal Lanes, Terracotta Arches & Spice Markets',
+    subtitle: 'Narrow lanes, rooftop kites, spice shops & courtyard doors',
+    subtitleBn: 'ছাদের ঘুড়ি, সরু গলি আর পুরোনো বাড়ির উঠান',
     startX: 60,
     endX: 110,
     skyTop: '#C5DFEF',
@@ -68,7 +86,8 @@ export const DHAKA_DISTRICTS: DistrictSegmentDef[] = [
     id: 'dhaka_motijheel',
     name: 'Motijheel',
     nameBn: 'মতিঝিল',
-    subtitle: 'Financial Core & Commercial High-Rises',
+    subtitle: 'Busy afternoon streets, local buses & corner tea stalls',
+    subtitleBn: 'ব্যস্ত বিকেলের রাস্তা, লোকাল বাস আর মোড়ের চায়ের দোকান',
     startX: 110,
     endX: 160,
     skyTop: '#BCDDF2',
@@ -91,7 +110,8 @@ export const DHAKA_DISTRICTS: DistrictSegmentDef[] = [
     id: 'dhaka_shahbagh',
     name: 'Shahbagh',
     nameBn: 'শাহবাগ',
-    subtitle: 'Flower Market, Cultural Crossroads & Public Library',
+    subtitle: 'Flower stalls, bookshop corners & evening walks',
+    subtitleBn: 'ফুলের দোকান, বইয়ের পাড়া আর বিকেলের হাঁটাহাঁটি',
     startX: 160,
     endX: 210,
     skyTop: '#BEE2F4',
@@ -114,7 +134,8 @@ export const DHAKA_DISTRICTS: DistrictSegmentDef[] = [
     id: 'dhaka_du',
     name: 'Dhaka University',
     nameBn: 'ঢাকা বিশ্ববিদ্যালয়',
-    subtitle: 'Red-Brick Curzon Hall, TSC & Canopy Walkways',
+    subtitle: 'Shady trees, red-brick gates & friends lingering after school',
+    subtitleBn: 'গাছের ছায়া, লাল ইটের গেট আর ছুটির পর বন্ধুদের আড্ডা',
     startX: 210,
     endX: 260,
     skyTop: '#BEE3F4',
@@ -137,7 +158,8 @@ export const DHAKA_DISTRICTS: DistrictSegmentDef[] = [
     id: 'dhaka_dhanmondi',
     name: 'Dhanmondi',
     nameBn: 'ধানমন্ডি',
-    subtitle: 'Lakeside Shade Trees, Book Cafes & Art Houses',
+    subtitle: 'Playgrounds, lakeside shade & bicycles outside gates',
+    subtitleBn: 'পাড়ার খেলার মাঠ, লেকের ধার আর গেটের পাশে রাখা সাইকেল',
     startX: 260,
     endX: 310,
     skyTop: '#BBE2F5',
@@ -160,7 +182,8 @@ export const DHAKA_DISTRICTS: DistrictSegmentDef[] = [
     id: 'dhaka_farmgate',
     name: 'Farmgate',
     nameBn: 'ফার্মগেট',
-    subtitle: 'Bustling Overpass Junction & Academic Corridor',
+    subtitle: 'After-school rush, street tea & rickshaw bells',
+    subtitleBn: 'বিকেলের ভিড়, চায়ের কাপে আড্ডা আর রিকশার টুংটাং',
     startX: 310,
     endX: 360,
     skyTop: '#BDDDF0',
@@ -183,7 +206,8 @@ export const DHAKA_DISTRICTS: DistrictSegmentDef[] = [
     id: 'dhaka_mirpur',
     name: 'Mirpur',
     nameBn: 'মিরপুর',
-    subtitle: 'Metro Viaduct Corridor & Neighbourhood Markets',
+    subtitle: 'Neighbourhood markets & trips toward relatives’ homes',
+    subtitleBn: 'পাড়ার বাজার আর আত্মীয়ের বাড়ি যাওয়ার পরিচিত রাস্তা',
     startX: 360,
     endX: 405,
     skyTop: '#BDDDF0',
@@ -206,7 +230,8 @@ export const DHAKA_DISTRICTS: DistrictSegmentDef[] = [
     id: 'dhaka_uttara',
     name: 'Uttara',
     nameBn: 'উত্তরা',
-    subtitle: 'Wide Planned Boulevards & Lakefront Avenue',
+    subtitle: 'Wide quiet roads & open playgrounds before dusk',
+    subtitleBn: 'সন্ধ্যার আগের খোলা রাস্তা আর শান্ত খেলার মাঠ',
     startX: 405,
     endX: 450,
     skyTop: '#BAE0F6',
@@ -232,7 +257,8 @@ export const CHATTOGRAM_DISTRICTS: DistrictSegmentDef[] = [
     id: 'ctg_patenga',
     name: 'Patenga',
     nameBn: 'পতেঙ্গা',
-    subtitle: 'Bay of Bengal Sea Embankment & Coastal Breeze',
+    subtitle: 'Sea breeze, coastal embankment & quiet afternoon walks',
+    subtitleBn: 'সমুদ্রের বাতাস, বাঁধের রাস্তা আর বিকেলের খেলা',
     startX: 0,
     endX: 50,
     skyTop: '#9CDCF0',
@@ -255,7 +281,8 @@ export const CHATTOGRAM_DISTRICTS: DistrictSegmentDef[] = [
     id: 'ctg_port',
     name: 'Chattogram Port Area',
     nameBn: 'চট্টগ্রাম বন্দর এলাকা',
-    subtitle: 'Cargo Terminals, Gantry Cranes & Maritime Trade',
+    subtitle: 'Port-side roads, distant cranes & everyday city life',
+    subtitleBn: 'বন্দর সড়ক, দূরের ক্রেন আর প্রতিদিনের শহর',
     startX: 50,
     endX: 100,
     skyTop: '#A6D8EC',
@@ -278,7 +305,8 @@ export const CHATTOGRAM_DISTRICTS: DistrictSegmentDef[] = [
     id: 'ctg_agrabad',
     name: 'Agrabad',
     nameBn: 'আগ্রাবাদ',
-    subtitle: 'Port-City Commercial Towers & Maritime Offices',
+    subtitle: 'Gently sloping streets & corner shops on the way home',
+    subtitleBn: 'হালকা ঢালু রাস্তা আর বাড়ি ফেরার পথের পরিচিত দোকান',
     startX: 100,
     endX: 150,
     skyTop: '#AEDAF0',
@@ -301,7 +329,8 @@ export const CHATTOGRAM_DISTRICTS: DistrictSegmentDef[] = [
     id: 'ctg_new_market',
     name: 'New Market',
     nameBn: 'নিউ মার্কেট',
-    subtitle: 'Historic Twin-Terrace Bazaar & Clock Crossroads',
+    subtitle: 'Local markets, crowded corners & after-school stops',
+    subtitleBn: 'স্থানীয় বাজার, চেনা দোকানদার আর স্কুল ফেরত থামা',
     startX: 150,
     endX: 200,
     skyTop: '#B4DCF0',
@@ -324,7 +353,8 @@ export const CHATTOGRAM_DISTRICTS: DistrictSegmentDef[] = [
     id: 'ctg_gec',
     name: 'GEC Circle',
     nameBn: 'জিইসি মোড়',
-    subtitle: 'Hilly City Centre & Sloping Urban Junction',
+    subtitle: 'Sloping neighbourhood lanes, school grounds & distant hills',
+    subtitleBn: 'ঢালু পাড়ার পথ, স্কুলের মাঠ আর দূরের সবুজ পাহাড়',
     startX: 200,
     endX: 250,
     skyTop: '#B6DCF2',
@@ -347,7 +377,8 @@ export const CHATTOGRAM_DISTRICTS: DistrictSegmentDef[] = [
     id: 'ctg_foys_lake',
     name: "Foy's Lake",
     nameBn: 'ফয়েজ লেক',
-    subtitle: 'Lush Green Ridges & Lakeside Valley Road',
+    subtitle: 'Green ridges, hillside playground & cool afternoon breeze',
+    subtitleBn: 'সবুজ টিলা, পাড়ার মাঠ আর বিকেলের ঠান্ডা হাওয়া',
     startX: 250,
     endX: 300,
     skyTop: '#AEE1EC',
@@ -373,21 +404,22 @@ export const SYLHET_DISTRICTS: DistrictSegmentDef[] = [
     id: 'syl_surma',
     name: 'Surma Riverfront',
     nameBn: 'সুরমা পাড়',
-    subtitle: 'Stone Embankments, Boats & Misty River Breeze',
+    subtitle: 'Village lane, tin-roof homes & bamboo bridge over a quiet canal',
+    subtitleBn: 'গ্রামের পাড়া, টিনের ঘর আর খালের ওপর বাঁশের সাঁকো',
     startX: 0,
     endX: 50,
     skyTop: '#B2DBE9',
     skyBottom: '#F7F4E4',
     fogColor: '#DDECE7',
     skylineColor: '#6B9690',
-    terrainColor: '#C1D2BA',
-    roadColor: '#2C333B',
-    roadAltColor: '#38414B',
+    terrainColor: '#B8CFA8',
+    roadColor: '#8B6B47',
+    roadAltColor: '#7C5E3D',
     curbColor: '#0D9488',
     foliageColor: '#15803D',
-    hillSlope: 0.1,
-    roadScale: 0.98,
-    trafficDensity: 0.9,
+    hillSlope: 0.08,
+    roadScale: 0.94,
+    trafficDensity: 0.72,
     archTheme: 'riverfront',
     signsBn: ['সুরমা পাড়', 'চাঁদনীঘাট', 'নৌকা ঘাট'],
     treeWeights: ['BANYAN_TREE', 'MANGO_TREE', 'TEA_SHADE_TREE'],
@@ -396,7 +428,8 @@ export const SYLHET_DISTRICTS: DistrictSegmentDef[] = [
     id: 'syl_keane_clock',
     name: "Keane Bridge & Ali Amjad's Clock",
     nameBn: 'কীন ব্রিজ ও আলী আমজাদের ঘড়ি',
-    subtitle: '1936 Steel Truss Gateway & Heritage 1874 Clock Tower',
+    subtitle: 'Old iron bridge road & small tea stalls by the river',
+    subtitleBn: 'পুরোনো লোহার সেতু আর নদীর ধারের ছোট চায়ের দোকান',
     startX: 50,
     endX: 100,
     skyTop: '#B5DCEB',
@@ -410,7 +443,7 @@ export const SYLHET_DISTRICTS: DistrictSegmentDef[] = [
     foliageColor: '#15803D',
     hillSlope: 0.2,
     roadScale: 0.98,
-    trafficDensity: 0.95,
+    trafficDensity: 0.9,
     archTheme: 'bazaar',
     signsBn: ['কীন ব্রিজ', 'আলী আমজাদের ঘড়ি', 'স্টেশন রোড'],
     treeWeights: ['BANYAN_TREE', 'MANGO_TREE', 'PALM_TREE'],
@@ -419,21 +452,22 @@ export const SYLHET_DISTRICTS: DistrictSegmentDef[] = [
     id: 'syl_bandar_bazar',
     name: 'Bandar Bazar',
     nameBn: 'বন্দর বাজার',
-    subtitle: 'Historic Commercial Lanes & Stone-Plinth Tea Traders',
+    subtitle: 'Village market stalls, bicycles & busy afternoon corners',
+    subtitleBn: 'হাট-বাজারের দোকান, সাইকেল আর বিকেলের ব্যস্ততা',
     startX: 100,
     endX: 150,
     skyTop: '#BCE0EE',
     skyBottom: '#F6F1DF',
     fogColor: '#E1EBE4',
     skylineColor: '#75998D',
-    terrainColor: '#C6D0BE',
-    roadColor: '#2A3038',
-    roadAltColor: '#363E48',
+    terrainColor: '#C2CFAF',
+    roadColor: '#8B4A36',
+    roadAltColor: '#7A3E2D',
     curbColor: PALETTE.royalIndigo,
     foliageColor: '#047857',
-    hillSlope: 0.22,
-    roadScale: 0.99,
-    trafficDensity: 1.15,
+    hillSlope: 0.18,
+    roadScale: 0.97,
+    trafficDensity: 0.95,
     archTheme: 'bazaar',
     signsBn: ['বন্দর বাজার', 'কোর্ট পয়েন্ট', 'সুরমা মার্কেট'],
     treeWeights: ['MANGO_TREE', 'TEA_SHADE_TREE', 'BANYAN_TREE'],
@@ -442,21 +476,22 @@ export const SYLHET_DISTRICTS: DistrictSegmentDef[] = [
     id: 'syl_zindabazar',
     name: 'Zindabazar',
     nameBn: 'জিন্দাবাজার',
-    subtitle: 'Downtown Shopping Avenue & Manipuri Craft Arcade',
+    subtitle: 'Schoolyard, playground football & friends outside the gate',
+    subtitleBn: 'স্কুলের মাঠ, পড়ে থাকা ফুটবল আর গেটের সামনে বন্ধুরা',
     startX: 150,
     endX: 200,
     skyTop: '#BFE0EE',
     skyBottom: '#F6F2E0',
     fogColor: '#E2EBE4',
     skylineColor: '#769A8D',
-    terrainColor: '#C4CEBC',
-    roadColor: '#2B3139',
-    roadAltColor: '#383F49',
+    terrainColor: '#BDD0AE',
+    roadColor: '#363C44',
+    roadAltColor: '#434A53',
     curbColor: PALETTE.peacockTeal,
     foliageColor: '#15803D',
-    hillSlope: 0.28,
-    roadScale: 1.02,
-    trafficDensity: 1.15,
+    hillSlope: 0.22,
+    roadScale: 1.0,
+    trafficDensity: 0.95,
     archTheme: 'commercial',
     signsBn: ['জিন্দাবাজার', 'চৌহাট্টা', 'জল্লারপাড়'],
     treeWeights: ['MANGO_TREE', 'TEA_SHADE_TREE', 'PALM_TREE'],
@@ -465,21 +500,22 @@ export const SYLHET_DISTRICTS: DistrictSegmentDef[] = [
     id: 'syl_amberkhana',
     name: 'Amberkhana',
     nameBn: 'আম্বরখানা',
-    subtitle: 'Northern Transit Point Toward Khasi Foothills',
+    subtitle: 'Mud path, open green paddy fields, bamboo groves & ponds',
+    subtitleBn: 'কাঁচা মেঠো পথ, সবুজ ধানক্ষেত, বাঁশঝাড় আর পুকুরপাড়',
     startX: 200,
     endX: 250,
     skyTop: '#C2E3ED',
     skyBottom: '#F5F4E4',
     fogColor: '#DBEBE0',
     skylineColor: '#699482',
-    terrainColor: '#B3C9A5',
-    roadColor: '#2C333A',
-    roadAltColor: '#384049',
+    terrainColor: '#9AC27A',
+    roadColor: '#98754E',
+    roadAltColor: '#876642',
     curbColor: PALETTE.emeraldGreen,
     foliageColor: '#16A34A',
-    hillSlope: 0.45,
-    roadScale: 1.04,
-    trafficDensity: 1.0,
+    hillSlope: 0.35,
+    roadScale: 0.92,
+    trafficDensity: 0.7,
     archTheme: 'hills',
     signsBn: ['আম্বরখানা পয়েন্ট', 'জাফলং রোড', 'এয়ারপোর্ট রোড'],
     treeWeights: ['TEA_SHADE_TREE', 'BANYAN_TREE', 'MANGO_TREE'],
@@ -488,21 +524,22 @@ export const SYLHET_DISTRICTS: DistrictSegmentDef[] = [
     id: 'syl_sust',
     name: 'SUST & Tea Surroundings',
     nameBn: 'শাবিপ্রবি ও চা বাগান',
-    subtitle: 'Akhalia Campus Avenue & Terraced Green Tea Hills',
+    subtitle: 'Green tea gardens & a rainy village afternoon on wet paths',
+    subtitleBn: 'সবুজ চা-বাগান আর বৃষ্টির বিকেলে ভেজা মেঠো পথ',
     startX: 250,
     endX: 300,
     skyTop: '#B8E2E6',
     skyBottom: '#F6F6E6',
     fogColor: '#D6ECDF',
     skylineColor: '#568B72',
-    terrainColor: '#98BE89',
-    roadColor: '#2E363B',
-    roadAltColor: '#3B454B',
+    terrainColor: '#8EB978',
+    roadColor: '#6D5741',
+    roadAltColor: '#5F4B37',
     curbColor: '#15803D',
     foliageColor: '#16A34A',
     hillSlope: -0.25,
-    roadScale: 1.06,
-    trafficDensity: 0.85,
+    roadScale: 0.96,
+    trafficDensity: 0.72,
     archTheme: 'tea_valley',
     signsBn: ['শাবিপ্রবি গেট', 'মালনীছড়া চা বাগান', 'আখালিয়া'],
     treeWeights: ['TEA_SHADE_TREE', 'TEA_SHADE_TREE', 'BANYAN_TREE'],
@@ -515,12 +552,83 @@ export const MAP_DISTRICTS: Record<MapId, DistrictSegmentDef[]> = {
   sylhet: SYLHET_DISTRICTS,
 };
 
+export function sampleRouteBiomeAt(mapId: MapId, groundX: number): RouteBiomeSample {
+  const list = MAP_DISTRICTS[mapId];
+  const cycleLength = list[list.length - 1].endX;
+  const x = ((groundX % cycleLength) + cycleLength) % cycleLength;
+
+  if (mapId === 'sylhet') {
+    if (x < 24) {
+      return { biome: 'village_lane', roadSurface: 'brick_lane', rainIntensity: 0, isRural: true };
+    }
+    if (x < 46) {
+      return { biome: 'canal_crossing', roadSurface: 'bamboo_bridge', rainIntensity: 0, isRural: true };
+    }
+    if (x < 98) {
+      return { biome: 'urban_street', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
+    }
+    if (x < 146) {
+      return { biome: 'village_market', roadSurface: 'brick_lane', rainIntensity: 0, isRural: true };
+    }
+    if (x < 180) {
+      return { biome: 'school_ground', roadSurface: 'brick_lane', rainIntensity: 0, isRural: true };
+    }
+    if (x < 214) {
+      return { biome: 'mud_road', roadSurface: 'mud_road', rainIntensity: 0, isRural: true };
+    }
+    if (x < 252) {
+      return { biome: 'paddy_field', roadSurface: 'mud_road', rainIntensity: 0, isRural: true };
+    }
+    if (x < 276) {
+      return { biome: 'tea_valley', roadSurface: 'brick_lane', rainIntensity: 0, isRural: true };
+    }
+    return {
+      biome: 'rainy_village',
+      roadSurface: 'wet_mud',
+      rainIntensity: 0.85,
+      isRural: true,
+    };
+  }
+
+  if (mapId === 'chattogram') {
+    if (x < 50) {
+      return { biome: 'waterfront', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
+    }
+    if (x < 150) {
+      return { biome: 'sloping_city', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
+    }
+    if (x < 200) {
+      return { biome: 'village_market', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
+    }
+    if (x < 238) {
+      return { biome: 'school_ground', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
+    }
+    if (x >= 270 && x < 294) {
+      return { biome: 'sloping_city', roadSurface: 'asphalt', rainIntensity: 0.25, isRural: false };
+    }
+    return { biome: 'sloping_city', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
+  }
+
+  // Dhaka (urban neighbourhoods + school/playground environmental pockets)
+  if (x < 60) {
+    return { biome: 'waterfront', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
+  }
+  if (x < 110) {
+    return { biome: 'old_alley', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
+  }
+  if ((x >= 218 && x < 248) || (x >= 268 && x < 294)) {
+    return { biome: 'school_ground', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
+  }
+  return { biome: 'urban_street', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
+}
+
 const TRANSITION_HALF_TILES = 10;
 
 export function sampleEnvironmentAt(mapId: MapId, groundX: number): SampledEnvironment {
   const list = MAP_DISTRICTS[mapId];
   const cycleLength = list[list.length - 1].endX;
   const wrappedX = ((groundX % cycleLength) + cycleLength) % cycleLength;
+  const route = sampleRouteBiomeAt(mapId, groundX);
 
   let idx = list.findIndex((d) => wrappedX >= d.startX && wrappedX < d.endX);
   if (idx === -1) idx = list.length - 1;
@@ -540,36 +648,45 @@ export function sampleEnvironmentAt(mapId: MapId, groundX: number): SampledEnvir
     blend = 1 - smoothstep(curr.startX - TRANSITION_HALF_TILES, curr.startX + TRANSITION_HALF_TILES, wrappedX);
   }
 
-  if (!other || blend <= 0.001) {
-    return {
-      district: curr,
-      skyTop: curr.skyTop,
-      skyBottom: curr.skyBottom,
-      fogColor: curr.fogColor,
-      skylineColor: curr.skylineColor,
-      terrainColor: curr.terrainColor,
-      roadColor: curr.roadColor,
-      roadAltColor: curr.roadAltColor,
-      curbColor: curr.curbColor,
-      foliageColor: curr.foliageColor,
-      hillSlope: curr.hillSlope,
-      roadScale: curr.roadScale,
-    };
+  let skyTop = !other || blend <= 0.001 ? curr.skyTop : mixHexColor(curr.skyTop, other.skyTop, blend);
+  let skyBottom = !other || blend <= 0.001 ? curr.skyBottom : mixHexColor(curr.skyBottom, other.skyBottom, blend);
+  let fogColor = !other || blend <= 0.001 ? curr.fogColor : mixHexColor(curr.fogColor, other.fogColor, blend);
+  let skylineColor = !other || blend <= 0.001 ? curr.skylineColor : mixHexColor(curr.skylineColor, other.skylineColor, blend);
+  let terrainColor = !other || blend <= 0.001 ? curr.terrainColor : mixHexColor(curr.terrainColor, other.terrainColor, blend);
+  const roadColor = !other || blend <= 0.001 ? curr.roadColor : mixHexColor(curr.roadColor, other.roadColor, blend);
+  const roadAltColor = !other || blend <= 0.001 ? curr.roadAltColor : mixHexColor(curr.roadAltColor, other.roadAltColor, blend);
+  const curbColor = !other || blend <= 0.001 ? curr.curbColor : mixHexColor(curr.curbColor, other.curbColor, blend);
+  const foliageColor = !other || blend <= 0.001 ? curr.foliageColor : mixHexColor(curr.foliageColor, other.foliageColor, blend);
+  const hillSlope = !other || blend <= 0.001 ? curr.hillSlope : curr.hillSlope + (other.hillSlope - curr.hillSlope) * blend;
+  const roadScale = !other || blend <= 0.001 ? curr.roadScale : curr.roadScale + (other.roadScale - curr.roadScale) * blend;
+
+  // Overcast monsoon shift during rainy village afternoon or misty hillside drizzle
+  if (route.rainIntensity > 0) {
+    const rainMix = Math.min(0.75, route.rainIntensity * 0.72);
+    skyTop = mixHexColor(skyTop, '#8FA6B2', rainMix);
+    skyBottom = mixHexColor(skyBottom, '#D4DFDF', rainMix);
+    fogColor = mixHexColor(fogColor, '#C8D5D5', rainMix);
+    skylineColor = mixHexColor(skylineColor, '#647C7A', rainMix * 0.7);
+    terrainColor = mixHexColor(terrainColor, '#7E9E69', rainMix * 0.45);
   }
 
   return {
     district: curr,
-    skyTop: mixHexColor(curr.skyTop, other.skyTop, blend),
-    skyBottom: mixHexColor(curr.skyBottom, other.skyBottom, blend),
-    fogColor: mixHexColor(curr.fogColor, other.fogColor, blend),
-    skylineColor: mixHexColor(curr.skylineColor, other.skylineColor, blend),
-    terrainColor: mixHexColor(curr.terrainColor, other.terrainColor, blend),
-    roadColor: mixHexColor(curr.roadColor, other.roadColor, blend),
-    roadAltColor: mixHexColor(curr.roadAltColor, other.roadAltColor, blend),
-    curbColor: mixHexColor(curr.curbColor, other.curbColor, blend),
-    foliageColor: mixHexColor(curr.foliageColor, other.foliageColor, blend),
-    hillSlope: curr.hillSlope + (other.hillSlope - curr.hillSlope) * blend,
-    roadScale: curr.roadScale + (other.roadScale - curr.roadScale) * blend,
+    skyTop,
+    skyBottom,
+    fogColor,
+    skylineColor,
+    terrainColor,
+    roadColor,
+    roadAltColor,
+    curbColor,
+    foliageColor,
+    hillSlope,
+    roadScale,
+    biome: route.biome,
+    roadSurface: route.roadSurface,
+    rainIntensity: route.rainIntensity,
+    isRural: route.isRural,
   };
 }
 
@@ -609,7 +726,7 @@ export function getDistrictInfrastructureProfile(
         hasCoiledTelecomBundles: true,
         hasTransformers: true,
         hasFasciaServiceDrops: true,
-        treeLateralFactor: 1.72,
+        treeLateralFactor: 1.74,
         useTreePit: true,
         allowRoadsideTrees: false, // Narrow historic bazaar alleys keep trees in occasional open pockets only
       };
@@ -623,7 +740,7 @@ export function getDistrictInfrastructureProfile(
         hasCoiledTelecomBundles: true,
         hasTransformers: true,
         hasFasciaServiceDrops: true,
-        treeLateralFactor: 1.73,
+        treeLateralFactor: 2.29,
         useTreePit: true,
         allowRoadsideTrees: true,
       };
@@ -637,7 +754,7 @@ export function getDistrictInfrastructureProfile(
         hasCoiledTelecomBundles: true,
         hasTransformers: true,
         hasFasciaServiceDrops: true,
-        treeLateralFactor: 1.73,
+        treeLateralFactor: 2.29,
         useTreePit: true,
         allowRoadsideTrees: true,
       };
@@ -651,7 +768,7 @@ export function getDistrictInfrastructureProfile(
         hasCoiledTelecomBundles: false,
         hasTransformers: false,
         hasFasciaServiceDrops: false,
-        treeLateralFactor: 1.74,
+        treeLateralFactor: 2.3,
         useTreePit: true,
         allowRoadsideTrees: true,
       };
@@ -665,7 +782,7 @@ export function getDistrictInfrastructureProfile(
       hasCoiledTelecomBundles: district.id === 'dhaka_shahbagh',
       hasTransformers: false,
       hasFasciaServiceDrops: true,
-      treeLateralFactor: 1.74,
+      treeLateralFactor: 2.29,
       useTreePit: true,
       allowRoadsideTrees: true,
     };
@@ -680,13 +797,14 @@ export function getDistrictInfrastructureProfile(
       hasCoiledTelecomBundles: district.archTheme === 'bazaar',
       hasTransformers: district.archTheme === 'port' || district.archTheme === 'commercial',
       hasFasciaServiceDrops: false,
-      treeLateralFactor: district.archTheme === 'hills' ? 1.76 : 1.72,
+      treeLateralFactor: district.archTheme === 'hills' ? 2.3 : 2.28,
       useTreePit: district.archTheme !== 'hills',
       allowRoadsideTrees: true,
     };
   }
 
-  // Sylhet: tidy riverfront & tea-valley infrastructure
+  // Sylhet: tidy riverfront, urban bridges, and rural tea-valley infrastructure
+  const isUrbanSylhet = district.id === 'syl_keane_clock' || district.id === 'syl_zindabazar';
   return {
     wireProfile: 'tidy_sylhet',
     strandCount: district.archTheme === 'tea_valley' ? 1 : 2,
@@ -695,8 +813,8 @@ export function getDistrictInfrastructureProfile(
     hasCoiledTelecomBundles: false,
     hasTransformers: false,
     hasFasciaServiceDrops: false,
-    treeLateralFactor: district.archTheme === 'tea_valley' ? 1.76 : 1.73,
-    useTreePit: district.archTheme !== 'tea_valley',
+    treeLateralFactor: isUrbanSylhet ? 2.29 : 1.86,
+    useTreePit: isUrbanSylhet,
     allowRoadsideTrees: true,
   };
 }

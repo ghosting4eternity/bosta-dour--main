@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ASSET_PATHS, getPlayerCharacterImage } from './assets';
+import { COSMETIC_CATALOG } from './cosmetics';
 import {
   BostaEngine,
   DHAKA_LANDMARK_GATES,
@@ -9,12 +10,28 @@ import {
   HIGH_HOP_VZ,
   HISTORICAL_COIN_GOLD_AWARD,
   LandmarkGate,
+  MAP_IDS,
   POWERUP_DURATION_SEC,
 } from './engine';
+import { CITY_COPY, COSMETIC_EN_COPY } from './i18n';
+import {
+  ARROW_KEYCAPS,
+  CITY_RALLY_META,
+  CITY_SELECT_ORDER,
+  classifyTutorialSwipe,
+  getCitySelectionStats,
+  KEYBOARD_MAIN_ROWS,
+  MANUAL_CONTROLS,
+  MOBILE_GESTURES,
+  resolveManualControlByCode,
+  resolveManualInputLayout,
+  SPACE_KEYCAP,
+} from './manualSpec';
 import { groundDepth, toScreen } from './iso';
 import { MAPS } from './maps';
 import { MemoryProgressAdapter, PLATINUM_DISTANCE_THRESHOLD_M } from './persistence';
 import { computeDepthVisibility, PLAYER_CAM_OFFSET_X } from './perspective';
+import { getRoadZoneLayoutAt, resolveSlotArrangementRole } from './placement';
 import { getAllConfiguredShopNames } from './shops';
 import {
   fitSignboardFontSize,
@@ -25,10 +42,22 @@ import {
   SIGN_MIN_FONT_PX,
 } from './signboardCache';
 import {
+  CHILDHOOD_STORIES,
+  getChildhoodStory,
+  getEnvironmentalMomentNote,
+} from './stories';
+import {
+  BUILDING_WALL_LATERAL_FACTOR,
+  clipWireSegmentToNearPlane,
+  POLE_LATERAL_FACTOR,
+  WIRE_NEAR_PLANE_X,
+} from './wireNetwork';
+import {
   CHATTOGRAM_DISTRICTS,
   DHAKA_DISTRICTS,
   getDistrictInfrastructureProfile,
   sampleEnvironmentAt,
+  sampleRouteBiomeAt,
   SYLHET_DISTRICTS,
 } from './worldSegments';
 
@@ -272,7 +301,7 @@ test('Dhaka LandmarkGate classes trigger toast and gold award once upon passing 
 });
 
 test('character asset path points to uploaded Bosta Kid sprite and falls back safely in headless Node', () => {
-  assert.equal(ASSET_PATHS.playerCharacter, '/assets/aistudio/image_7259759b.png');
+  assert.equal(ASSET_PATHS.playerCharacter, './assets/aistudio/image_7259759b.png');
   assert.equal(getPlayerCharacterImage(), null);
 });
 
@@ -299,20 +328,55 @@ test('buildings never fade or receive distance fog and stay continuously populat
         .filter((b) => b.side === side)
         .sort((a, b) => a.groundX - b.groundX);
       assert.ok(sideBuildings.length >= 16, `Side ${side} must have continuous buildings`);
+      const prevGx = sideBuildings[0].groundX - 2.5;
+      const prevSlot = Math.floor(prevGx / 2.5);
+      const prevEnv = sampleEnvironmentAt('dhaka', Math.max(0, prevGx));
+      const prevIsGhat =
+        side === 1 &&
+        prevGx >= 0 &&
+        resolveSlotArrangementRole(
+          'dhaka',
+          prevSlot,
+          side,
+          prevEnv.biome,
+          prevEnv.district.archTheme,
+          false
+        ) === 'waterfront_ghat';
       assert.ok(
-        sideBuildings[0].groundX <= cameraX + 0.35,
-        'Oldest building starts at or behind camera near plane so no building pops off while visible'
+        sideBuildings[0].groundX <= cameraX + (prevIsGhat ? 2.85 : 0.35),
+        'Oldest building starts at or behind camera near plane (or immediately after an open waterfront_ghat slip) so no building pops off while visible'
       );
       assert.ok(
         sideBuildings[sideBuildings.length - 1].groundX >= engine.playerX + 38,
         'Buildings spawn continuously far ahead of player'
       );
       for (let i = 1; i < sideBuildings.length; i++) {
-        assert.equal(
-          sideBuildings[i].groundX - sideBuildings[i - 1].groundX,
-          2.5,
-          'Adjacent buildings must maintain continuous 2.5-tile spacing with zero empty gaps'
-        );
+        const diff = sideBuildings[i].groundX - sideBuildings[i - 1].groundX;
+        if (side === -1) {
+          assert.equal(
+            diff,
+            2.5,
+            'Landward side buildings must maintain continuous 2.5-tile spacing with zero empty gaps'
+          );
+        } else {
+          const skippedGx = sideBuildings[i - 1].groundX + 2.5;
+          const skippedSlot = Math.floor(skippedGx / 2.5);
+          const skippedEnv = sampleEnvironmentAt('dhaka', Math.max(0, skippedGx));
+          const isGhatOpening =
+            diff === 5.0 &&
+            resolveSlotArrangementRole(
+              'dhaka',
+              skippedSlot,
+              side,
+              skippedEnv.biome,
+              skippedEnv.district.archTheme,
+              false
+            ) === 'waterfront_ghat';
+          assert.ok(
+            diff === 2.5 || isGhatOpening,
+            `Buildings must maintain 2.5-tile spacing except at open waterfront_ghat slips (got ${diff})`
+          );
+        }
       }
     }
   }
@@ -415,10 +479,13 @@ test('trees sit in curb-side planting pits at building seams clear of pedestrian
 
   assert.ok(trees.length > 0, 'Dhaka corridor must spawn roadside trees');
   for (const t of trees) {
+    const layout = getRoadZoneLayoutAt('dhaka', t.groundX);
     assert.ok(
-      t.lateralOffset !== undefined && t.lateralOffset >= 1.72 && t.lateralOffset <= 1.76,
-      `Tree ${t.kind} lateralOffset=${t.lateralOffset} must stay in curb pit (1.72-1.76), clear of mid-footpath`
+      t.lateralOffset !== undefined &&
+        Math.abs(t.lateralOffset - layout.treeLateralFactor) < 0.05,
+      `Tree ${t.kind} lateralOffset=${t.lateralOffset} must stay in shoulder curb pit (${layout.treeLateralFactor}), clear of mid-footpath`
     );
+    assert.equal(t.zone, 'shoulder', 'Urban Dhaka trees stay in the shoulder zone');
     assert.equal(t.hasTreePit, true, 'Urban Dhaka trees sit inside brick curb tree pits');
     const poleConflict = poles.some(
       (p) => p.side === t.side && Math.abs(p.groundX - t.groundX) < 0.35
@@ -588,3 +655,436 @@ test('Platinum Badge unlocks strictly after surpassing 916,000 metres of genuine
   engineReloaded.advanceGenuineDistance(100);
   assert.equal(platinumEvents, 1, 'Platinum unlock chime does not re-trigger once unlocked');
 });
+
+test('Dhaka generates layered electrical, telecom, building service-drop, and cross-street wires anchored to real poles and buildings', () => {
+  const dhakaEngine = new BostaEngine({}, new MemoryProgressAdapter());
+  dhakaEngine.startNewRun('dhaka');
+  dhakaEngine.invulnTimer = 30;
+  // Advance past Sadarghat into Old Dhaka to cover dense cross-street & commercial wiring too
+  for (let i = 0; i < 160; i++) {
+    dhakaEngine.step(0.05);
+  }
+
+  const layers = new Set(dhakaEngine.wireSpans.map((w) => w.layer));
+  assert.ok(layers.has('electrical'), 'Dhaka must generate electrical layer');
+  assert.ok(layers.has('telecom'), 'Dhaka must generate telecom layer');
+  assert.ok(layers.has('service_drop'), 'Dhaka must generate building service_drop layer');
+  assert.ok(layers.has('cross_street'), 'Dhaka must generate high cross_street layer');
+
+  const poles = dhakaEngine.props.filter((p) => p.kind === 'POLE');
+  const buildings = dhakaEngine.props.filter(
+    (p) => p.kind === 'BUILDING' || p.kind === 'UNIVERSITY_HALL'
+  );
+
+  for (const span of dhakaEngine.wireSpans) {
+    assert.ok(Number.isFinite(span.depthX), 'Wire span must define depthX for consistent drawList sorting');
+    if (span.layer === 'service_drop') {
+      const originPole = poles.find(
+        (p) => p.side === span.side && Math.abs(p.groundX - span.fromX) < 0.01
+      );
+      const targetBuilding = buildings.find(
+        (b) =>
+          b.side === span.side &&
+          span.toX >= b.groundX &&
+          span.toX <= b.groundX + 2.5
+      );
+      assert.ok(originPole, 'Service-drop must originate at an actual generated POLE');
+      assert.ok(targetBuilding, 'Service-drop must terminate on an actual adjacent BUILDING');
+      const expectedWallY =
+        (targetBuilding.lateralOffset ?? BUILDING_WALL_LATERAL_FACTOR) +
+        (targetBuilding.recessedSetback ?? 0);
+      assert.ok(
+        Math.abs(Math.abs(span.toYFactor) - expectedWallY) < 0.01,
+        `Service-drop wall Y (${Math.abs(span.toYFactor)}) must match building wall (${expectedWallY})`
+      );
+      assert.ok(span.toZ >= 138, 'Service-drop attaches to upper building fascia above signboards');
+    } else if (span.layer === 'cross_street') {
+      const leftPole = poles.find(
+        (p) => p.side === -1 && Math.abs(p.groundX - span.fromX) < 0.01
+      );
+      const rightPole = poles.find(
+        (p) => p.side === 1 && Math.abs(p.groundX - span.toX) < 0.01
+      );
+      assert.ok(leftPole, 'Cross-street span connects from real left pole');
+      assert.ok(rightPole, 'Cross-street span connects to real right pole');
+      assert.ok(span.fromZ >= 216 && span.toZ >= 216, 'Cross-street span stays high above traffic & hops');
+      assert.ok(Math.abs(span.fromYFactor - -(leftPole.lateralOffset ?? POLE_LATERAL_FACTOR)) < 0.01);
+      assert.ok(Math.abs(span.toYFactor - (rightPole.lateralOffset ?? POLE_LATERAL_FACTOR)) < 0.01);
+    }
+  }
+
+  assert.ok(dhakaEngine.wireSpans.length < 180, 'Wire spans must cull cleanly behind camera');
+
+  // Verify near-plane clipping prevents behind-camera inversion while preserving visible portion
+  const clipped = clipWireSegmentToNearPlane(
+    {
+      fromX: 10,
+      fromYFactor: -POLE_LATERAL_FACTOR,
+      fromZ: 204,
+      toX: 15,
+      toYFactor: -POLE_LATERAL_FACTOR,
+      toZ: 204,
+    },
+    12
+  );
+  assert.ok(clipped !== null);
+  assert.equal(clipped.relFromX, WIRE_NEAR_PLANE_X);
+  assert.equal(clipped.relToX, 3);
+  assert.ok(clipped.sagScale < 1);
+
+  assert.equal(
+    clipWireSegmentToNearPlane(
+      {
+        fromX: 5,
+        fromYFactor: -POLE_LATERAL_FACTOR,
+        fromZ: 204,
+        toX: 9,
+        toYFactor: -POLE_LATERAL_FACTOR,
+        toZ: 204,
+      },
+      12
+    ),
+    null,
+    'Spans fully behind near plane are clipped out'
+  );
+
+  // Chattagram & Sylhet remain cleanly minimal (no Dhaka telecom/service_drop/cross_street tangle)
+  for (const otherCity of ['chattogram', 'sylhet'] as const) {
+    const otherEngine = new BostaEngine({}, new MemoryProgressAdapter());
+    otherEngine.startNewRun(otherCity);
+    const otherLayers = new Set(otherEngine.wireSpans.map((w) => w.layer));
+    assert.ok(otherLayers.has('electrical'));
+    assert.equal(otherLayers.has('telecom'), false, `${otherCity} must not get Dhaka telecom tangle`);
+    assert.equal(otherLayers.has('service_drop'), false, `${otherCity} must not get Dhaka service drops`);
+    assert.equal(otherLayers.has('cross_street'), false, `${otherCity} must not get Dhaka cross-street spans`);
+  }
+});
+
+test('bastar hat shop validates balances, blocks duplicates, deducts currencies accurately, equips cosmetics, and supports full reset', () => {
+  const storage = new MemoryProgressAdapter({
+    walletCoins: 40,
+    walletGold: 3,
+    lifetimeDistanceMetres: 1200,
+    bestSingleRunMetres: 350,
+    totalCoinsCollected: 40,
+  });
+  const engine = new BostaEngine({}, storage);
+
+  // Insufficient funds check (shirt_green costs 40, sack_river costs 45)
+  const failCoins = engine.purchaseCosmetic('sack_river');
+  assert.equal(failCoins.ok, false);
+  assert.equal(failCoins.reason, 'insufficient_coins');
+  assert.equal(failCoins.messageBn, 'পর্যাপ্ত কয়েন নেই!');
+  assert.equal(engine.walletCoins, 40);
+
+  // Purchase coin item (sack_gold costs 25 coins)
+  const buySack = engine.purchaseCosmetic('sack_gold');
+  assert.equal(buySack.ok, true);
+  assert.equal(buySack.reason, 'purchased');
+  assert.equal(buySack.messageBn, 'নতুন জিনিস সংগ্রহে যোগ হয়েছে!');
+  assert.equal(engine.walletCoins, 15);
+  assert.ok(engine.ownedCosmeticIds.includes('sack_gold'));
+
+  // Duplicate purchase blocked
+  const dupSack = engine.purchaseCosmetic('sack_gold');
+  assert.equal(dupSack.ok, false);
+  assert.equal(dupSack.reason, 'already_owned');
+  assert.equal(dupSack.messageBn, 'এটি তোমার সংগ্রহে আছে।');
+  assert.equal(engine.walletCoins, 15);
+
+  // Purchase historical currency item (sack_nakshi costs 3 gold -> remaining 0 gold)
+  const buyGoldItem = engine.purchaseCosmetic('sack_nakshi');
+  assert.equal(buyGoldItem.ok, true);
+  assert.equal(engine.walletGold, 0);
+
+  // Insufficient gold check (hat_noksha costs 5 gold)
+  const failGold = engine.purchaseCosmetic('hat_noksha');
+  assert.equal(failGold.ok, false);
+  assert.equal(failGold.reason, 'insufficient_gold');
+  assert.equal(failGold.messageBn, 'পর্যাপ্ত কয়েন নেই!');
+
+  // Equip owned item updates snapshot and persists
+  const equipRes = engine.equipCosmetic('sack_nakshi');
+  assert.equal(equipRes.ok, true);
+  assert.equal(engine.getSnapshot().equippedCosmetics.sack, 'sack_nakshi');
+  assert.equal(storage.load().equippedCosmetics.sack, 'sack_nakshi');
+
+  // Cannot equip unowned item
+  const unownedEquip = engine.equipCosmetic('hat_noksha');
+  assert.equal(unownedEquip.ok, false);
+  assert.equal(unownedEquip.reason, 'not_owned');
+
+  // Gameplay earnings flow directly into persistent walletCoins and walletGold
+  engine.startNewRun('dhaka');
+  engine.invulnTimer = 20;
+  engine.coinItems = [
+    { id: 9001, kind: 'GENERAL', groundX: 2.0, lane: 0, z: 16, collected: false },
+  ];
+  engine.playerX = 2.0;
+  engine.z = 16;
+  engine.step(0.016);
+  assert.equal(engine.walletCoins, 16);
+
+  // Reset clears wallet, owned cosmetics (back to starter 4), equipped (back to starter), and distance
+  engine.returnToTitle('dhaka');
+  engine.resetAllProgress();
+  const afterReset = engine.getSnapshot();
+  assert.equal(afterReset.walletCoins, 0);
+  assert.equal(afterReset.walletGold, 0);
+  assert.equal(afterReset.lifetimeDistanceMetres, 0);
+  assert.equal(afterReset.bestDistance, 0);
+  assert.equal(afterReset.ownedCosmeticIds.length, 4);
+  assert.equal(afterReset.equippedCosmetics.sack, 'sack_jute');
+});
+
+test('language switching localizes engine toasts cleanly and covers every city and cosmetic item in both Bengali and English', () => {
+  for (const id of MAP_IDS) {
+    assert.ok(CITY_COPY[id].nameBn.length > 0);
+    assert.ok(CITY_COPY[id].nameEn.length > 0);
+  }
+  for (const item of COSMETIC_CATALOG) {
+    assert.ok(COSMETIC_EN_COPY[item.id]?.nameEn.length > 0, `Missing English name for ${item.id}`);
+    assert.ok(COSMETIC_EN_COPY[item.id]?.descriptionEn.length > 0, `Missing English description for ${item.id}`);
+  }
+
+  const engine = new BostaEngine({}, new MemoryProgressAdapter());
+  engine.setLanguage('bn');
+  engine.startNewRun('dhaka');
+  assert.ok(engine.landmarkToast?.name.includes('ঢাকা'));
+
+  engine.setLanguage('en');
+  engine.startNewRun('dhaka');
+  assert.ok(engine.landmarkToast?.name.includes('Dhaka'));
+});
+
+test('arcade manual key mappings, realistic keycaps, mobile gestures, and city rally metadata are complete', () => {
+  assert.equal(MANUAL_CONTROLS.length, 6);
+  assert.equal(resolveManualControlByCode('KeyA')?.id, 'left');
+  assert.equal(resolveManualControlByCode('ArrowLeft')?.id, 'left');
+  assert.equal(resolveManualControlByCode('KeyD')?.id, 'right');
+  assert.equal(resolveManualControlByCode('ArrowRight')?.id, 'right');
+  assert.equal(resolveManualControlByCode('KeyW')?.id, 'jump');
+  assert.equal(resolveManualControlByCode('ArrowUp')?.id, 'jump');
+  assert.equal(resolveManualControlByCode('Space')?.id, 'jump');
+  assert.equal(resolveManualControlByCode('KeyS')?.id, 'fall');
+  assert.equal(resolveManualControlByCode('ArrowDown')?.id, 'fall');
+  assert.equal(resolveManualControlByCode('KeyP')?.id, 'pause');
+  assert.equal(resolveManualControlByCode('Escape')?.id, 'pause');
+  assert.equal(resolveManualControlByCode('KeyM')?.id, 'mute');
+
+  const allRenderedKeycaps = [
+    ...KEYBOARD_MAIN_ROWS.flat(),
+    SPACE_KEYCAP,
+    ARROW_KEYCAPS.up,
+    ARROW_KEYCAPS.left,
+    ARROW_KEYCAPS.down,
+    ARROW_KEYCAPS.right,
+  ];
+  assert.equal(allRenderedKeycaps.length, 12);
+  for (const keycap of allRenderedKeycaps) {
+    assert.equal(resolveManualControlByCode(keycap.code)?.id, keycap.actionId);
+  }
+
+  assert.equal(MOBILE_GESTURES.length, 3);
+  for (const cityId of MAP_IDS) {
+    assert.ok(CITY_RALLY_META[cityId].nameBn.length > 0);
+    assert.ok(CITY_RALLY_META[cityId].summaryBn.length > 0);
+    assert.ok(CITY_RALLY_META[cityId].landmarksBn.length > 0);
+  }
+});
+
+test('tutorial swipe classifier and responsive input layout resolve cleanly across all 9 viewport tiers', () => {
+  // Responsive tiers across all 9 required viewport widths
+  assert.equal(resolveManualInputLayout(320), 'mobile');
+  assert.equal(resolveManualInputLayout(375), 'mobile');
+  assert.equal(resolveManualInputLayout(430), 'mobile');
+  assert.equal(resolveManualInputLayout(600), 'mobile');
+  assert.equal(resolveManualInputLayout(768), 'tablet');
+  assert.equal(resolveManualInputLayout(1024), 'desktop');
+  assert.equal(resolveManualInputLayout(1366), 'desktop');
+  assert.equal(resolveManualInputLayout(1440), 'desktop');
+  assert.equal(resolveManualInputLayout(1920), 'desktop');
+
+  // Swipe gestures & tap-to-jump
+  assert.equal(classifyTutorialSwipe(-56, 8, 140), 'left');
+  assert.equal(classifyTutorialSwipe(62, -10, 150), 'right');
+  assert.equal(classifyTutorialSwipe(6, -54, 160), 'jump');
+  assert.equal(classifyTutorialSwipe(-4, 58, 160), 'fall');
+  assert.equal(classifyTutorialSwipe(2, -3, 110), 'jump'); // quick tap jumps
+
+  // Ambiguous slow touch or tiny micro-drag ignored cleanly
+  assert.equal(classifyTutorialSwipe(5, 5, 650), null);
+  assert.equal(classifyTutorialSwipe(16, 4, 200), null);
+});
+
+test('city selection order and landmark stats accurately reflect Dhaka, Chattagram & Sylhet catalogs', () => {
+  assert.deepEqual([...CITY_SELECT_ORDER], ['dhaka', 'chattogram', 'sylhet']);
+
+  assert.deepEqual(getCitySelectionStats('dhaka', []), { totalLandmarks: 3, foundLandmarks: 0 });
+  assert.deepEqual(getCitySelectionStats('chattogram', []), { totalLandmarks: 4, foundLandmarks: 0 });
+  assert.deepEqual(getCitySelectionStats('sylhet', []), { totalLandmarks: 4, foundLandmarks: 0 });
+
+  assert.deepEqual(getCitySelectionStats('dhaka', ['ahsan_manjil', 'lalbagh_fort', 'keane_bridge_clock']), {
+    totalLandmarks: 3,
+    foundLandmarks: 2,
+  });
+  assert.deepEqual(getCitySelectionStats('sylhet', ['keane_bridge_clock', 'zindabazar_arch']), {
+    totalLandmarks: 4,
+    foundLandmarks: 2,
+  });
+});
+
+test('three independent childhood stories define Dhaka (Rafi), Chattagram (Mehr), and Sylhet (Arnab) without cross-city plotlines', () => {
+  assert.equal(CHILDHOOD_STORIES.dhaka.childNameEn, 'Rafi');
+  assert.equal(CHILDHOOD_STORIES.dhaka.childNameBn, 'রাফি');
+  assert.equal(CHILDHOOD_STORIES.chattogram.childNameEn, 'Mehr');
+  assert.equal(CHILDHOOD_STORIES.chattogram.childNameBn, 'মেহর');
+  assert.equal(CHILDHOOD_STORIES.sylhet.childNameEn, 'Arnab');
+  assert.equal(CHILDHOOD_STORIES.sylhet.childNameBn, 'অর্ণব');
+
+  for (const mapId of MAP_IDS) {
+    const story = getChildhoodStory(mapId);
+    assert.equal(story.beats.length, 2);
+    assert.ok(story.summaryBn.length > 0 && story.summaryEn.length > 0);
+    assert.ok(story.pauseNoteBn.length > 0 && story.tumbleNoteBn.length > 0);
+  }
+
+  // Stories remain independent: Rafi does not cross into Mehr/Arnab stories
+  const dhakaText = JSON.stringify(CHILDHOOD_STORIES.dhaka);
+  const ctgText = JSON.stringify(CHILDHOOD_STORIES.chattogram);
+  const sylText = JSON.stringify(CHILDHOOD_STORIES.sylhet);
+  assert.equal(dhakaText.includes('Mehr') || dhakaText.includes('Arnab'), false);
+  assert.equal(ctgText.includes('Rafi') || ctgText.includes('Arnab'), false);
+  assert.equal(sylText.includes('Rafi') || sylText.includes('Mehr'), false);
+
+  assert.ok(getEnvironmentalMomentNote('sylhet', 'canal_crossing', 'en')?.includes('bamboo'));
+  assert.ok(getEnvironmentalMomentNote('sylhet', 'paddy_field', 'bn')?.includes('ধানক্ষেত'));
+});
+
+test('countryside expansion covers all 7 rural environments in Sylhet with geographically authentic props & fair obstacles', () => {
+  // All 7 rural/countryside environments across Sylhet cycle
+  assert.equal(sampleRouteBiomeAt('sylhet', 10).biome, 'village_lane');
+  assert.equal(sampleRouteBiomeAt('sylhet', 32).biome, 'canal_crossing');
+  assert.equal(sampleRouteBiomeAt('sylhet', 32).roadSurface, 'bamboo_bridge');
+  assert.equal(sampleRouteBiomeAt('sylhet', 120).biome, 'village_market');
+  assert.equal(sampleRouteBiomeAt('sylhet', 160).biome, 'school_ground');
+  assert.equal(sampleRouteBiomeAt('sylhet', 195).biome, 'mud_road');
+  assert.equal(sampleRouteBiomeAt('sylhet', 195).roadSurface, 'mud_road');
+  assert.equal(sampleRouteBiomeAt('sylhet', 230).biome, 'paddy_field');
+  assert.equal(sampleRouteBiomeAt('sylhet', 265).biome, 'tea_valley');
+  assert.equal(sampleRouteBiomeAt('sylhet', 288).biome, 'rainy_village');
+  assert.equal(sampleRouteBiomeAt('sylhet', 288).roadSurface, 'wet_mud');
+  assert.ok(sampleRouteBiomeAt('sylhet', 288).rainIntensity > 0.7);
+
+  // Dhaka stays urban (never spawns tea gardens or rural mud roads)
+  for (let gx = 0; gx < 450; gx += 15) {
+    const dhakaRoute = sampleRouteBiomeAt('dhaka', gx);
+    assert.notEqual(dhakaRoute.biome, 'tea_valley');
+    assert.notEqual(dhakaRoute.biome, 'paddy_field');
+    assert.equal(dhakaRoute.roadSurface, 'asphalt');
+  }
+
+  // Sylhet run through mud_road/paddy_field spawns countryside props and fair rural obstacles
+  const sylEngine = new BostaEngine({}, new MemoryProgressAdapter());
+  sylEngine.startNewRun('sylhet');
+  sylEngine.invulnTimer = 30;
+  sylEngine.playerX = 190;
+  sylEngine.step(0.05);
+  sylEngine.playerX = 228;
+  sylEngine.step(0.05);
+
+  const propKinds = new Set(sylEngine.props.map((p) => p.kind));
+  assert.ok(
+    propKinds.has('PADDY_FIELD') || propKinds.has('TIN_HOUSE') || propKinds.has('BAMBOO_GROVE'),
+    'Sylhet countryside stretch must spawn rural scenery props'
+  );
+
+  const ruralObstacles = new Set(sylEngine.obstacles.map((o) => o.kind));
+  assert.equal(ruralObstacles.has('BUS'), false, 'Paddy/mud rural paths must not spawn heavy buses');
+  assert.equal(ruralObstacles.has('CAR'), false, 'Paddy/mud rural paths must not spawn sedans');
+
+  // Rain puddle triggers stumble + recovery; wood log can be jumped cleanly
+  sylEngine.obstacles = [
+    {
+      id: 7001,
+      kind: 'RAIN_PUDDLE',
+      groundX: 232,
+      lane: 0,
+      footprintX: 0.65,
+      height: 14,
+      caption: 'Rainwater pooled across the mud path—hop or step around!',
+      hit: false,
+      vx: 0,
+    },
+    {
+      id: 7002,
+      kind: 'WOOD_LOG',
+      groundX: 238,
+      lane: 0,
+      footprintX: 0.62,
+      height: 40,
+      caption: 'Bamboo and logs resting beside the path—jump right over!',
+      hit: false,
+      vx: 0,
+    },
+  ];
+  sylEngine.invulnTimer = 0;
+  sylEngine.coins = 10;
+  sylEngine.playerX = 232;
+  sylEngine.z = 2;
+  sylEngine.step(0.016);
+  assert.equal(sylEngine.playerState, 'STUMBLE', 'RAIN_PUDDLE triggers recoverable stumble');
+  assert.equal(sylEngine.coins, 5);
+
+  // Jump cleanly over WOOD_LOG (height 40)
+  sylEngine.playerX = 238;
+  sylEngine.z = 56;
+  sylEngine.vz = 200;
+  sylEngine.step(0.016);
+  assert.notEqual(sylEngine.playerState, 'DEAD', 'High hop above 40px clears WOOD_LOG');
+});
+
+test('negative initial rawDt never produces negative playerX, distanceTiles, or score', () => {
+  const engine = new BostaEngine({}, new MemoryProgressAdapter());
+  engine.startNewRun('sylhet');
+  engine.step(-0.025);
+  const snap = engine.getSnapshot();
+  assert.equal(engine.playerX, 0);
+  assert.equal(snap.distanceTiles, 0);
+  assert.equal(snap.score, 0);
+});
+
+test('simultaneous lane switch with high jump or fast fall executes cleanly and pause preserves state across all three cities', () => {
+  for (const mapId of MAP_IDS) {
+    const engine = new BostaEngine({}, new MemoryProgressAdapter());
+    engine.startNewRun(mapId);
+    engine.invulnTimer = 20;
+
+    // Simultaneous left lane switch + high jump
+    engine.z = 10;
+    engine.vz = 150;
+    engine.requestLaneSwitch(-1);
+    engine.requestHighHop();
+    engine.step(0.016);
+    assert.equal(engine.lane, -1, `${mapId}: lane switch left applies alongside high jump`);
+    assert.ok(engine.vz > 400, `${mapId}: high jump triggers alongside lane switch`);
+
+    // Simultaneous right lane switch + fast fall while airborne
+    engine.z = 55;
+    engine.vz = 60;
+    engine.requestLaneSwitch(1);
+    engine.requestFastFall();
+    assert.equal(engine.lane, 0, `${mapId}: lane switch right applies alongside fast fall`);
+    assert.ok(engine.vz < -500, `${mapId}: fast fall drives downward velocity`);
+
+    // Pause stops run progression and preserves exact coordinates until resumed
+    const xBeforePause = engine.playerX;
+    engine.phase = 'paused';
+    engine.step(0.2);
+    assert.equal(engine.playerX, xBeforePause);
+    engine.phase = 'playing';
+    engine.step(0.05);
+    assert.ok(engine.playerX > xBeforePause);
+  }
+});
+

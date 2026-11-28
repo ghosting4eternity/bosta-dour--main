@@ -1,13 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AchievementsModal } from './components/AchievementsModal';
+import { CitySelectModal } from './components/CitySelectModal';
 import { CollectionModal } from './components/CollectionModal';
-import { GameHud } from './components/GameHud';
+import { GameHud, type ControlAction } from './components/GameHud';
+import { SettingsModal } from './components/SettingsModal';
+import { ShopModal } from './components/ShopModal';
 import { StatusModals } from './components/StatusModals';
+import { StoryIntroModal } from './components/StoryIntroModal';
 import { TitleOverlay } from './components/TitleOverlay';
+import { TutorialModal } from './components/TutorialModal';
 import { preloadGameAssets } from './game/assets';
 import { soundEngine } from './game/audio';
+import type { ShopActionResult } from './game/cosmetics';
 import { BostaEngine, MAP_IDS } from './game/engine';
-import { renderGame } from './game/renderer';
+import {
+  getStoredLanguage,
+  getStoredShowControls,
+  saveLanguage,
+  saveShowControls,
+  type Language,
+} from './game/i18n';
+import { ThreeWorldRenderer } from './game/three/ThreeWorldRenderer';
 import type { HudSnapshot, MapId } from './game/types';
+
+type ActiveModal = 'shop' | 'collection' | 'tutorial' | 'achievements' | 'settings' | null;
 
 const SWIPE_THRESHOLD_PX = 34;
 const TAP_MAX_MS = 260;
@@ -28,6 +44,14 @@ function hudChanged(prev: HudSnapshot, next: HudSnapshot): boolean {
     prev.score !== next.score ||
     prev.coins !== next.coins ||
     prev.gold !== next.gold ||
+    prev.walletCoins !== next.walletCoins ||
+    prev.walletGold !== next.walletGold ||
+    prev.totalCoinsCollectedLifetime !== next.totalCoinsCollectedLifetime ||
+    prev.ownedCosmeticIds.length !== next.ownedCosmeticIds.length ||
+    prev.equippedCosmetics.sack !== next.equippedCosmetics.sack ||
+    prev.equippedCosmetics.character !== next.equippedCosmetics.character ||
+    prev.equippedCosmetics.shirt !== next.equippedCosmetics.shirt ||
+    prev.equippedCosmetics.hat !== next.equippedCosmetics.hat ||
     prev.distanceTiles !== next.distanceTiles ||
     prev.playerState !== next.playerState ||
     prev.revivesUsed !== next.revivesUsed ||
@@ -67,12 +91,30 @@ export default function App() {
     });
   }
 
+  const [lang, setLang] = useState<Language>(() => getStoredLanguage());
   const [selectedMap, setSelectedMap] = useState<MapId>('dhaka');
-  const [muted, setMuted] = useState(false);
-  const [collectionOpen, setCollectionOpen] = useState(false);
+  const [muted, setMuted] = useState(() => soundEngine.isMuted());
+  const [volume, setVolume] = useState(() => soundEngine.getVolume());
+  const [showControls, setShowControls] = useState(() => getStoredShowControls());
+  const [activeControlKey, setActiveControlKey] = useState<ControlAction | null>(null);
+  const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [citySelectOpen, setCitySelectOpen] = useState(false);
+  const [storyIntroMap, setStoryIntroMap] = useState<MapId | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(() => engineRef.current!.getSnapshot());
   const selectedMapRef = useRef<MapId>(selectedMap);
   selectedMapRef.current = selectedMap;
+  const controlFlashTimerRef = useRef<number | null>(null);
+
+  const flashControlIndicator = useCallback((action: ControlAction) => {
+    setActiveControlKey(action);
+    if (controlFlashTimerRef.current !== null) {
+      window.clearTimeout(controlFlashTimerRef.current);
+    }
+    controlFlashTimerRef.current = window.setTimeout(() => {
+      setActiveControlKey(null);
+      controlFlashTimerRef.current = null;
+    }, 140);
+  }, []);
 
   const syncHudImmediate = useCallback(() => {
     const engine = engineRef.current;
@@ -83,17 +125,73 @@ export default function App() {
     setHud(snap);
   }, []);
 
-  const handleStart = useCallback(() => {
+  const handleChangeLang = useCallback(
+    (nextLang: Language) => {
+      setLang(nextLang);
+      saveLanguage(nextLang);
+      document.documentElement.lang = nextLang;
+      engineRef.current?.setLanguage(nextLang);
+      syncHudImmediate();
+    },
+    [syncHudImmediate]
+  );
+
+  const handleToggleShowControls = useCallback(() => {
+    setShowControls((prev) => {
+      const next = !prev;
+      saveShowControls(next);
+      return next;
+    });
+  }, []);
+
+  const handleControlAction = useCallback(
+    (action: ControlAction) => {
+      const engine = engineRef.current;
+      if (!engine || engine.phase !== 'playing') return;
+      soundEngine.unlock();
+      flashControlIndicator(action);
+      if (action === 'left') engine.requestLaneSwitch(-1);
+      else if (action === 'right') engine.requestLaneSwitch(1);
+      else if (action === 'jump') engine.requestHighHop();
+      else if (action === 'fall') engine.requestFastFall();
+    },
+    [flashControlIndicator]
+  );
+
+  const handleOpenCitySelect = useCallback(() => {
+    soundEngine.unlock();
+    setActiveModal(null);
+    setStoryIntroMap(null);
+    setCitySelectOpen(true);
+  }, []);
+
+  const handleConfirmCityStart = useCallback((mapId: MapId) => {
     soundEngine.unlock();
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    const engine = engineRef.current;
-    if (!engine) return;
-    engine.startNewRun(selectedMapRef.current);
-    syncHudImmediate();
-    canvasRef.current?.focus();
-  }, [syncHudImmediate]);
+    setCitySelectOpen(false);
+    setActiveModal(null);
+    setStoryIntroMap(mapId);
+  }, []);
+
+  const handleStartRunAfterStory = useCallback(
+    (mapId: MapId) => {
+      soundEngine.unlock();
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      setStoryIntroMap(null);
+      setCitySelectOpen(false);
+      setActiveModal(null);
+      const engine = engineRef.current;
+      if (!engine) return;
+      engine.startNewRun(mapId);
+      syncHudImmediate();
+      canvasRef.current?.focus();
+    },
+    [syncHudImmediate]
+  );
 
   const handleSelectMap = useCallback(
     (mapId: MapId) => {
@@ -114,6 +212,9 @@ export default function App() {
       engine.phase = 'paused';
       syncHudImmediate();
     } else if (engine.phase === 'paused') {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
       engine.phase = 'playing';
       syncHudImmediate();
       canvasRef.current?.focus();
@@ -122,6 +223,10 @@ export default function App() {
 
   const handleRestart = useCallback(() => {
     soundEngine.unlock();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setActiveModal(null);
     const engine = engineRef.current;
     if (!engine) return;
     engine.startNewRun(engine.lockedMapId ?? selectedMapRef.current);
@@ -130,6 +235,7 @@ export default function App() {
   }, [syncHudImmediate]);
 
   const handleReturnTitle = useCallback(() => {
+    setActiveModal(null);
     const engine = engineRef.current;
     if (!engine) return;
     engine.returnToTitle(selectedMapRef.current);
@@ -138,6 +244,9 @@ export default function App() {
 
   const handleRevive = useCallback(() => {
     soundEngine.unlock();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     const engine = engineRef.current;
     if (!engine) return;
     if (engine.performRevive()) {
@@ -157,11 +266,67 @@ export default function App() {
     soundEngine.unlock();
     const next = soundEngine.toggleMute();
     setMuted(next);
+    if (engineRef.current?.phase === 'playing') {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      canvasRef.current?.focus();
+    }
   }, []);
 
-  // Support ?autostart=1 and optional ?map=dhaka|chattogram|sylhet, preload sprite assets, and initial body state
+  const handleChangeVolume = useCallback((nextVol: number) => {
+    soundEngine.unlock();
+    soundEngine.setVolume(nextVol);
+    setVolume(soundEngine.getVolume());
+  }, []);
+
+  const handleTestSound = useCallback(() => {
+    soundEngine.unlock();
+    if (soundEngine.isMuted()) {
+      soundEngine.setMuted(false);
+      setMuted(false);
+    }
+    soundEngine.playCoin();
+  }, []);
+
+  const handlePurchaseCosmetic = useCallback(
+    (itemId: string): ShopActionResult => {
+      soundEngine.unlock();
+      const engine = engineRef.current!;
+      const res = engine.purchaseCosmetic(itemId);
+      if (res.ok) {
+        soundEngine.playLandmark();
+        syncHudImmediate();
+      }
+      return res;
+    },
+    [syncHudImmediate]
+  );
+
+  const handleEquipCosmetic = useCallback(
+    (itemId: string): ShopActionResult => {
+      soundEngine.unlock();
+      const engine = engineRef.current!;
+      const res = engine.equipCosmetic(itemId);
+      if (res.ok) {
+        soundEngine.playLaneSwitch();
+        syncHudImmediate();
+      }
+      return res;
+    },
+    [syncHudImmediate]
+  );
+
+  const handleResetProgress = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.resetAllProgress();
+    syncHudImmediate();
+  }, [syncHudImmediate]);
+
   useEffect(() => {
     preloadGameAssets();
+    document.documentElement.lang = getStoredLanguage();
     const params = new URLSearchParams(window.location.search);
     const paramMap = params.get('map') as MapId | null;
     const validParamMap: MapId =
@@ -175,45 +340,72 @@ export default function App() {
 
     if (params.get('autostart') === '1') {
       engineRef.current?.startNewRun(validParamMap);
+      canvasRef.current?.focus();
     }
     syncHudImmediate();
   }, [syncHudImmediate]);
 
-  // Canvas ResizeObserver & 60fps simulation loop
   useEffect(() => {
-    const canvas = canvasRef.current;
     const container = containerRef.current;
     const engine = engineRef.current;
-    if (!canvas || !container || !engine) return;
+    if (!container || !engine) return;
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    let cssW = container.clientWidth || window.innerWidth;
-    let cssH = container.clientHeight || window.innerHeight;
+    const threeRenderer = new ThreeWorldRenderer(container);
+    canvasRef.current = threeRenderer.canvas;
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
-      cssW = Math.max(320, rect.width || window.innerWidth);
-      cssH = Math.max(240, rect.height || window.innerHeight);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const cssW = Math.max(320, rect.width || window.innerWidth);
+      const cssH = Math.max(240, rect.height || window.innerHeight);
+      threeRenderer.resize(cssW, cssH);
     };
 
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(container);
 
+    let disposed = false;
     let rafId = 0;
+    let timerId = 0;
     let lastTime = performance.now();
     let prevSnap = engine.getSnapshot();
     let lastRenderedPhase = engine.phase;
     let needsStaticRender = true;
 
-    const frame = (now: number) => {
-      const rawDt = (now - lastTime) / 1000;
+    const afterDraw = (nextTick: () => void) => {
+      if (!threeRenderer.isSoftwareGl) {
+        rafId = requestAnimationFrame(nextTick);
+        return;
+      }
+      const gl = threeRenderer.renderer.getContext();
+      if ('fenceSync' in gl) {
+        const gl2 = gl as WebGL2RenderingContext;
+        const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (sync) {
+          const poll = () => {
+            if (disposed) {
+              gl2.deleteSync(sync);
+              return;
+            }
+            const status = gl2.clientWaitSync(sync, 0, 0);
+            if (status === gl2.TIMEOUT_EXPIRED) {
+              timerId = window.setTimeout(poll, 16);
+              return;
+            }
+            gl2.deleteSync(sync);
+            timerId = window.setTimeout(nextTick, 80);
+          };
+          timerId = window.setTimeout(poll, 80);
+          return;
+        }
+      }
+      timerId = window.setTimeout(nextTick, 80);
+    };
+
+    const frame = () => {
+      if (disposed) return;
+      const now = performance.now();
+      const rawDt = Math.max(0, (now - lastTime) / 1000);
       lastTime = now;
 
       const prevPhase = engine.phase;
@@ -226,7 +418,7 @@ export default function App() {
 
       const isAnimatingPhase = engine.phase === 'title' || engine.phase === 'playing';
       if (isAnimatingPhase || hasActiveFx || prevPhase !== lastRenderedPhase || needsStaticRender) {
-        renderGame(ctx, cssW, cssH, engine, now / 1000);
+        threeRenderer.render(engine, Math.min(rawDt, 0.05), now / 1000);
         lastRenderedPhase = engine.phase;
         needsStaticRender = false;
       }
@@ -240,36 +432,66 @@ export default function App() {
         needsStaticRender = true;
       }
 
-      rafId = requestAnimationFrame(frame);
+      afterDraw(frame);
     };
 
     rafId = requestAnimationFrame(frame);
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
       ro.disconnect();
+      canvasRef.current = null;
+      threeRenderer.dispose();
     };
   }, []);
 
-  // Unified Keyboard Input Router (edge-triggered actions)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const engine = engineRef.current;
       if (!engine) return;
 
-      if (e.repeat) return;
-
-      if (collectionOpen) {
-        if (e.code === 'Escape') {
+      if (activeModal !== null || citySelectOpen || storyIntroMap !== null) {
+        if (e.repeat) return;
+        if (activeModal !== 'tutorial' && storyIntroMap === null && e.code === 'Escape') {
           e.preventDefault();
-          setCollectionOpen(false);
+          setActiveModal(null);
+          setCitySelectOpen(false);
         }
         return;
       }
 
+      const isActiveGameplayKey =
+        e.code === 'Space' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight' ||
+        e.code === 'KeyW' ||
+        e.code === 'KeyA' ||
+        e.code === 'KeyS' ||
+        e.code === 'KeyD' ||
+        e.code === 'KeyP' ||
+        e.code === 'Escape' ||
+        e.code === 'KeyM';
+
+      if ((engine.phase === 'playing' || engine.phase === 'paused') && isActiveGameplayKey) {
+        e.preventDefault();
+      }
+
+      if (e.repeat) return;
+
       if (engine.phase === 'title') {
-        if (e.code === 'Space' || e.code === 'Enter') {
+        if (e.code === 'KeyM') {
           e.preventDefault();
-          handleStart();
+          handleToggleMute();
+          return;
+        }
+        if (e.code === 'Space' || e.code === 'Enter') {
+          const activeTag = document.activeElement?.tagName;
+          if (activeTag === 'BUTTON' || activeTag === 'INPUT') return;
+          e.preventDefault();
+          handleOpenCitySelect();
         }
         return;
       }
@@ -294,29 +516,32 @@ export default function App() {
 
       if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
         e.preventDefault();
+        flashControlIndicator('jump');
         engine.requestHighHop();
       } else if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
         e.preventDefault();
+        flashControlIndicator('left');
         engine.requestLaneSwitch(-1);
       } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
         e.preventDefault();
+        flashControlIndicator('right');
         engine.requestLaneSwitch(1);
       } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
         e.preventDefault();
+        flashControlIndicator('fall');
         engine.requestFastFall();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [collectionOpen, handlePause, handleStart, handleToggleMute]);
+  }, [activeModal, citySelectOpen, storyIntroMap, flashControlIndicator, handleOpenCitySelect, handlePause, handleToggleMute]);
 
-  // Unified Touch & Pointer Gesture Router on canvas
   const touchStartRef = useRef<{ x: number; y: number; time: number; handled: boolean } | null>(
     null
   );
 
-  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const engine = engineRef.current;
     if (!engine || engine.phase !== 'playing') return;
     soundEngine.unlock();
@@ -328,7 +553,7 @@ export default function App() {
     };
   };
 
-  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const engine = engineRef.current;
     const start = touchStartRef.current;
     if (!engine || !start || start.handled || engine.phase !== 'playing') return;
@@ -338,12 +563,16 @@ export default function App() {
 
     if (Math.abs(dx) >= SWIPE_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy)) {
       start.handled = true;
-      engine.requestLaneSwitch(dx > 0 ? 1 : -1);
+      const dir = dx > 0 ? 1 : -1;
+      flashControlIndicator(dir > 0 ? 'right' : 'left');
+      engine.requestLaneSwitch(dir);
     } else if (dy >= SWIPE_THRESHOLD_PX && Math.abs(dy) > Math.abs(dx)) {
       start.handled = true;
+      flashControlIndicator('fall');
       engine.requestFastFall();
     } else if (dy <= -SWIPE_THRESHOLD_PX && Math.abs(dy) > Math.abs(dx)) {
       start.handled = true;
+      flashControlIndicator('jump');
       engine.requestHighHop();
     }
   };
@@ -355,6 +584,7 @@ export default function App() {
     if (!engine || !start || start.handled || engine.phase !== 'playing') return;
 
     if (performance.now() - start.time <= TAP_MAX_MS) {
+      flashControlIndicator('jump');
       engine.requestHighHop();
     }
   };
@@ -363,60 +593,129 @@ export default function App() {
     <main
       id="game-shell"
       data-phase={hud.phase}
-      className="relative w-full h-full overflow-hidden bg-[#F6EFE0]"
+      className="relative w-full h-full overflow-hidden bg-[#EFE4CE]"
     >
-      <div ref={containerRef} className="w-full h-full">
-        <canvas
-          ref={canvasRef}
-          data-testid="game-canvas"
-          tabIndex={0}
-          aria-label="BOUNCE BACK 2D street runner canvas"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={() => {
-            touchStartRef.current = null;
-          }}
-          className="block w-full h-full outline-none touch-none"
-        />
-      </div>
+      <div
+        ref={containerRef}
+        aria-label={lang === 'en' ? 'BOUNCE BACK 3D game viewport' : 'বস্তা দৌড় ৩ডি খেলার পর্দা'}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => {
+          touchStartRef.current = null;
+        }}
+        className="w-full h-full touch-none"
+      />
 
       {hud.phase === 'title' && (
         <TitleOverlay
-          selectedMap={selectedMap}
-          onSelectMap={handleSelectMap}
-          onStart={handleStart}
-          onOpenCollection={() => setCollectionOpen(true)}
-          bestDistance={hud.bestDistance}
+          lang={lang}
+          walletCoins={hud.walletCoins}
+          walletGold={hud.walletGold}
           discoveredHistoricalCount={hud.discoveredHistoricalIds.length}
           totalHistoricalCount={hud.totalHistoricalCount}
-          platinumUnlocked={hud.platinumUnlocked}
+          muted={muted}
+          onChangeLang={handleChangeLang}
+          onStart={handleOpenCitySelect}
+          onToggleMute={handleToggleMute}
+          onOpenShop={() => setActiveModal('shop')}
+          onOpenCollection={() => setActiveModal('collection')}
+          onOpenTutorial={() => setActiveModal('tutorial')}
+          onOpenAchievements={() => setActiveModal('achievements')}
+          onOpenSettings={() => setActiveModal('settings')}
         />
       )}
 
+      <CitySelectModal
+        open={hud.phase === 'title' && citySelectOpen}
+        lang={lang}
+        selectedMap={selectedMap}
+        bestDistance={hud.bestDistance}
+        discoveredHistoricalIds={hud.discoveredHistoricalIds}
+        onSelectMap={handleSelectMap}
+        onConfirmStart={handleConfirmCityStart}
+        onClose={() => setCitySelectOpen(false)}
+      />
+
+      <StoryIntroModal
+        mapId={hud.phase === 'title' ? storyIntroMap : null}
+        lang={lang}
+        onStartRun={handleStartRunAfterStory}
+        onBack={() => {
+          setStoryIntroMap(null);
+          setCitySelectOpen(true);
+        }}
+      />
+
       {hud.phase !== 'title' && (
         <GameHud
+          lang={lang}
           hud={hud}
           muted={muted}
+          showControls={showControls}
+          activeControlKey={activeControlKey}
           onToggleMute={handleToggleMute}
           onPause={handlePause}
+          onControlAction={handleControlAction}
         />
       )}
 
       <StatusModals
+        lang={lang}
         hud={hud}
         onResume={handlePause}
         onRestart={handleRestart}
         onReturnTitle={handleReturnTitle}
         onRevive={handleRevive}
         onDeclineRevive={handleDeclineRevive}
-        onOpenCollection={() => setCollectionOpen(true)}
+        onOpenCollection={() => setActiveModal('collection')}
+        onOpenShop={() => setActiveModal('shop')}
+      />
+
+      <ShopModal
+        open={activeModal === 'shop'}
+        lang={lang}
+        hud={hud}
+        onClose={() => setActiveModal(null)}
+        onPurchase={handlePurchaseCosmetic}
+        onEquip={handleEquipCosmetic}
       />
 
       <CollectionModal
-        open={collectionOpen}
+        open={activeModal === 'collection'}
+        lang={lang}
         hud={hud}
-        onClose={() => setCollectionOpen(false)}
+        onClose={() => setActiveModal(null)}
+        onEquipCosmetic={handleEquipCosmetic}
+      />
+
+      <TutorialModal
+        open={activeModal === 'tutorial'}
+        lang={lang}
+        equippedCosmetics={hud.equippedCosmetics}
+        onClose={() => setActiveModal(null)}
+      />
+
+      <AchievementsModal
+        open={activeModal === 'achievements'}
+        lang={lang}
+        hud={hud}
+        onClose={() => setActiveModal(null)}
+      />
+
+      <SettingsModal
+        open={activeModal === 'settings'}
+        lang={lang}
+        muted={muted}
+        volume={volume}
+        showControls={showControls}
+        onClose={() => setActiveModal(null)}
+        onChangeLang={handleChangeLang}
+        onToggleMute={handleToggleMute}
+        onChangeVolume={handleChangeVolume}
+        onToggleShowControls={handleToggleShowControls}
+        onTestSound={handleTestSound}
+        onResetProgress={handleResetProgress}
       />
     </main>
   );

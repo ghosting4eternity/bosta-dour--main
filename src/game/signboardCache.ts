@@ -4,8 +4,8 @@ import type { ShopIdentity } from './shops';
 export const BAKED_SIGN_WIDTH = 300;
 export const BAKED_SIGN_HEIGHT = 82;
 const BAKED_SUPERSAMPLE = 2;
-const HEADER_STRIP_HEIGHT = 6;
-const SIGN_PADDING_X = 14;
+const HEADER_STRIP_HEIGHT = 7;
+const SIGN_PADDING_X = 16;
 export const SIGN_INNER_MAX_WIDTH = BAKED_SIGN_WIDTH - SIGN_PADDING_X * 2;
 export const SIGN_MAX_FONT_PX = 38;
 export const SIGN_MIN_FONT_PX = 16;
@@ -63,37 +63,50 @@ function bakeSignboardBitmap(
   ctx.save();
   ctx.scale(BAKED_SUPERSAMPLE, BAKED_SUPERSAMPLE);
 
-  // Solid signboard plate + top accent header strip + dark ink border
+  // Enamel painted signboard plate + subtle vertical highlight sheen + top sign-painter border band
   ctx.fillStyle = bgColor;
+  ctx.fillRect(0, 0, BAKED_SIGN_WIDTH, BAKED_SIGN_HEIGHT);
+
+  const sheen = ctx.createLinearGradient(0, 0, 0, BAKED_SIGN_HEIGHT);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+  sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0)');
+  sheen.addColorStop(1, 'rgba(30, 27, 24, 0.08)');
+  ctx.fillStyle = sheen;
   ctx.fillRect(0, 0, BAKED_SIGN_WIDTH, BAKED_SIGN_HEIGHT);
 
   ctx.fillStyle = accentStripColor;
   ctx.fillRect(0, 0, BAKED_SIGN_WIDTH, HEADER_STRIP_HEIGHT);
 
+  // Outer metal/wooden frame + crisp inner sign-painter hairline rule
   ctx.strokeStyle = borderColor;
-  ctx.lineWidth = 3.5;
-  ctx.strokeRect(1.75, 1.75, BAKED_SIGN_WIDTH - 3.5, BAKED_SIGN_HEIGHT - 3.5);
+  ctx.lineWidth = 3.6;
+  ctx.strokeRect(1.8, 1.8, BAKED_SIGN_WIDTH - 3.6, BAKED_SIGN_HEIGHT - 3.6);
 
-  // Corner mounting rivets
+  ctx.strokeStyle = borderColor;
+  ctx.globalAlpha = 0.28;
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(7, HEADER_STRIP_HEIGHT + 4, BAKED_SIGN_WIDTH - 14, BAKED_SIGN_HEIGHT - HEADER_STRIP_HEIGHT - 9);
+  ctx.globalAlpha = 1;
+
+  // Corner brass/iron mounting rivets
   ctx.fillStyle = borderColor;
   for (const [rx, ry] of [
-    [9, 13],
-    [BAKED_SIGN_WIDTH - 9, 13],
-    [9, BAKED_SIGN_HEIGHT - 8],
-    [BAKED_SIGN_WIDTH - 9, BAKED_SIGN_HEIGHT - 8],
+    [11, 16],
+    [BAKED_SIGN_WIDTH - 11, 16],
+    [11, BAKED_SIGN_HEIGHT - 9],
+    [BAKED_SIGN_WIDTH - 11, BAKED_SIGN_HEIGHT - 9],
   ]) {
     ctx.beginPath();
     ctx.arc(rx, ry, 2.2, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Baked static Bengali typography: measured ONCE at bake time to maximize legibility while strictly staying inside the frame
+  // Baked static Bengali typography measured once at bake time
   const staticFontPx = fitSignboardFontSize(label, (px) => {
     ctx.font = buildSignboardFont(px);
     return ctx.measureText(label).width;
   });
 
-  // Hard clip inside the inner frame so Bengali vowel marks never protrude past borders
   ctx.beginPath();
   ctx.rect(
     SIGN_PADDING_X - 4,
@@ -125,10 +138,6 @@ function bakeSignboardBitmap(
   return baked;
 }
 
-/**
- * Returns a pre-baked, static signboard bitmap for a permanent shop identity.
- * The text is baked into pixels once per shopId so it can never zoom, flicker, or shift independently.
- */
 export function getBakedSignboardTexture(shop: ShopIdentity): BakedSignboardTexture | null {
   return bakeSignboardBitmap(
     shop.shopId,
@@ -140,9 +149,6 @@ export function getBakedSignboardTexture(shop: ShopIdentity): BakedSignboardText
   );
 }
 
-/**
- * Returns a pre-baked signboard bitmap for fixed sidewalk tea stalls ("চা ও নাস্তা").
- */
 export function getBakedTeaStallTexture(): BakedSignboardTexture | null {
   return bakeSignboardBitmap(
     'static_tea_stall_sign',

@@ -1,5 +1,5 @@
 export const ASSET_PATHS = {
-  playerCharacter: '/assets/aistudio/image_7259759b.png',
+  playerCharacter: './assets/aistudio/image_7259759b.png',
 } as const;
 
 let cachedPlayerImage: HTMLImageElement | null = null;

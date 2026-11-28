@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+:root {
+  --hb-ivory: #f5eedb;
+  --hb-parchment: #eae0c8;
+  --hb-cream: #faf5e8;
+  --hb-indigo: #1e3148;
+  --hb-terracotta: #a84432;
+  --hb-vermilion: #b5332a;
+  --hb-brass: #b48a3e;
+  --hb-saffron: #e2b43b;
+  --hb-forest: #174e3b;
+  --hb-ink: #1e1b18;
+  --hb-muted: #5c5042;
+}
+
 @layer base {
   html,
   body,
@@ -12,25 +26,204 @@
     user-select: none;
     -webkit-user-select: none;
     touch-action: none;
-    font-family: "Plus Jakarta Sans", system-ui, sans-serif;
-    background-color: #f6efe0;
-    color: #18181b;
+    font-family: "Noto Sans Bengali", "Plus Jakarta Sans", system-ui, sans-serif;
+    background-color: var(--hb-ivory);
+    color: var(--hb-ink);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
   }
 }
 
+.font-bengali-display {
+  font-family: "Noto Serif Bengali", "Noto Sans Bengali", Georgia, serif;
+  line-height: 1.24;
+}
+
 .font-display {
-  font-family: "Bricolage Grotesque", "Shahid Tahmid Tamim", "Noto Sans Bengali", system-ui, sans-serif;
+  font-family: "Noto Sans Bengali", "Plus Jakarta Sans", system-ui, sans-serif;
+  line-height: 1.22;
 }
 
 .font-bengali {
-  font-family: "Shahid Tahmid Tamim", "শহীদ তাহমিদ তামিম", "Noto Sans Bengali", "Plus Jakarta Sans", sans-serif;
+  font-family: "Noto Sans Bengali", "Plus Jakarta Sans", sans-serif;
+  line-height: 1.42;
 }
 
 .font-mono-num {
-  font-family: "JetBrains Mono", monospace;
+  font-family: "JetBrains Mono", "Noto Sans Bengali", monospace;
   font-variant-numeric: tabular-nums;
 }
 
-.hud-text-shadow {
-  text-shadow: 0 2px 0 rgba(24, 24, 27, 0.9);
+/* Aged parchment texture with subtle terracotta-inspired geometric lattice */
+.hb-paper-surface {
+  background-color: #f5eedb;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'%3E%3Cg fill='none'%3E%3Cpath d='M24 2L46 24L24 46L2 24Z' stroke='%23A84432' stroke-opacity='0.09' stroke-width='1'/%3E%3Cpath d='M24 11L37 24L24 37L11 24Z' stroke='%23A84432' stroke-opacity='0.06' stroke-width='0.9'/%3E%3Cpath d='M24 17.5L26.8 21.2L30.5 24L26.8 26.8L24 30.5L21.2 26.8L17.5 24L21.2 21.2Z' fill='%23A84432' fill-opacity='0.065'/%3E%3Ccircle cx='24' cy='24' r='1.35' fill='%23B48A3E' fill-opacity='0.14'/%3E%3Ccircle cx='0' cy='0' r='1.8' fill='%23A84432' fill-opacity='0.085'/%3E%3Ccircle cx='48' cy='0' r='1.8' fill='%23A84432' fill-opacity='0.085'/%3E%3Ccircle cx='0' cy='48' r='1.8' fill='%23A84432' fill-opacity='0.085'/%3E%3Ccircle cx='48' cy='48' r='1.8' fill='%23A84432' fill-opacity='0.085'/%3E%3C/g%3E%3C/svg%3E"),
+    radial-gradient(rgba(30, 27, 24, 0.04) 1px, transparent 0),
+    linear-gradient(180deg, rgba(250, 245, 232, 0.72), rgba(234, 224, 200, 0.92));
+  background-size: 48px 48px, 14px 14px, 100% 100%;
+}
+
+/* Translucent masked variant for TitleOverlay so the pattern frames the upper sky without obscuring the live runner */
+.hb-paper-surface.hb-title-surface {
+  background-color: transparent;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'%3E%3Cg fill='none'%3E%3Cpath d='M24 2L46 24L24 46L2 24Z' stroke='%23A84432' stroke-opacity='0.12' stroke-width='1'/%3E%3Cpath d='M24 11L37 24L24 37L11 24Z' stroke='%23A84432' stroke-opacity='0.08' stroke-width='0.9'/%3E%3Cpath d='M24 17.5L26.8 21.2L30.5 24L26.8 26.8L24 30.5L21.2 26.8L17.5 24L21.2 21.2Z' fill='%23A84432' fill-opacity='0.08'/%3E%3Ccircle cx='24' cy='24' r='1.35' fill='%23B48A3E' fill-opacity='0.16'/%3E%3Ccircle cx='0' cy='0' r='1.8' fill='%23A84432' fill-opacity='0.1'/%3E%3Ccircle cx='48' cy='0' r='1.8' fill='%23A84432' fill-opacity='0.1'/%3E%3Ccircle cx='0' cy='48' r='1.8' fill='%23A84432' fill-opacity='0.1'/%3E%3Ccircle cx='48' cy='48' r='1.8' fill='%23A84432' fill-opacity='0.1'/%3E%3C/g%3E%3C/svg%3E"),
+    radial-gradient(rgba(168, 68, 50, 0.04) 1px, transparent 0),
+    linear-gradient(180deg, rgba(250, 245, 232, 0.56) 0%, rgba(234, 224, 200, 0.26) 52%, rgba(234, 224, 200, 0) 100%);
+  background-size: 48px 48px, 14px 14px, 100% 100%;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.72) 45%, rgba(0, 0, 0, 0.14) 76%, rgba(0, 0, 0, 0) 94%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.72) 45%, rgba(0, 0, 0, 0.14) 76%, rgba(0, 0, 0, 0) 94%);
+}
+
+/* Restrained Kantha / Terracotta accent hairline */
+.hb-kantha-rule {
+  height: 2px;
+  background-image: repeating-linear-gradient(
+    90deg,
+    #a84432 0px,
+    #a84432 10px,
+    transparent 10px,
+    transparent 14px,
+    #b48a3e 14px,
+    #b48a3e 22px,
+    transparent 22px,
+    transparent 26px
+  );
+}
+
+@keyframes hb-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes hb-drawer-slide {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes hb-panel-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-hb-fade {
+  animation: hb-fade-in 0.18s ease-out both;
+}
+
+.animate-hb-drawer {
+  animation: hb-drawer-slide 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-hb-panel {
+  animation: hb-panel-rise 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes hb-kite-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-6deg);
+  }
+  35% {
+    transform: translate3d(-10px, -8px, 0) rotate(-2deg);
+  }
+  70% {
+    transform: translate3d(6px, -4px, 0) rotate(-9deg);
+  }
+}
+
+@keyframes hb-kite-tail {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(8deg);
+  }
+}
+
+.animate-hb-kite {
+  animation: hb-kite-drift 7.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-hb-kite-tail {
+  transform-origin: 48px 54px;
+  animation: hb-kite-tail 2.6s ease-in-out infinite;
+}
+
+.safe-shell-pad {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-right: max(0.875rem, env(safe-area-inset-right));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  padding-left: max(0.875rem, env(safe-area-inset-left));
+}
+
+.hb-hero-title {
+  font-size: clamp(2.5rem, 6.2vw, 4.75rem);
+  line-height: 1.18;
+}
+
+.hb-hero-tagline {
+  font-size: clamp(0.9375rem, 1.85vw, 1.25rem);
+  line-height: 1.45;
+}
+
+.hb-hero-cta {
+  font-size: clamp(1.0625rem, 1.9vw, 1.375rem);
+}
+
+/* Short-landscape viewports (e.g. mobile landscape 375px high) */
+@media (max-height: 540px) {
+  .hb-hero-wrap {
+    padding-top: 0 !important;
+    margin-top: -0.75rem !important;
+  }
+  .hb-hero-wrap .hb-kantha-rule {
+    margin-top: 0.25rem !important;
+    margin-bottom: 0.25rem !important;
+  }
+  .hb-hero-title {
+    font-size: clamp(1.65rem, 4.2vw, 2.35rem);
+  }
+  .hb-hero-tagline {
+    margin-top: 0.1rem !important;
+    font-size: 0.85rem;
+  }
+  .hb-hero-cta-wrap {
+    margin-top: 0.45rem !important;
+  }
+  .hb-hero-cta {
+    padding-top: 0.45rem !important;
+    padding-bottom: 0.45rem !important;
+    min-height: 40px !important;
+    font-size: 0.95rem !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

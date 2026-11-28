@@ -2,6 +2,58 @@ import { PALETTE } from '../palette';
 import { mixHexColor } from '../perspective';
 import type { PropKind } from '../types';
 
+function drawBranch(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  width: number,
+  color: string
+): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+}
+
+function drawLeafCluster(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  darkCol: string,
+  midCol: string,
+  lightCol: string,
+  inkCol: string,
+  lw: number
+): void {
+  // Grounded deep underside shadow lobe
+  ctx.fillStyle = darkCol;
+  ctx.strokeStyle = inkCol;
+  ctx.lineWidth = lw;
+  ctx.beginPath();
+  ctx.ellipse(cx + rx * 0.08, cy + ry * 0.16, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Midtone body canopy
+  ctx.fillStyle = midCol;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 0.9, ry * 0.86, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Upper-left warm afternoon sunlit highlight mass
+  ctx.fillStyle = lightCol;
+  ctx.beginPath();
+  ctx.ellipse(cx - rx * 0.22, cy - ry * 0.24, rx * 0.56, ry * 0.48, -0.15, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 export function drawBangladeshiTree(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -15,67 +67,115 @@ export function drawBangladeshiTree(
   timeSec: number,
   hasTreePit = true
 ): void {
-  const sway = Math.sin(timeSec * 2.0 + swayPhase) * 4 * scale;
-  const trunkCol = mixHexColor('#6F4E37', fogColor, fogMix * 0.85);
+  const sway = Math.sin(timeSec * 2.0 + swayPhase) * 3.8 * scale;
+  const trunkCol = mixHexColor('#6A4933', fogColor, fogMix * 0.85);
+  const barkShadow = mixHexColor('#4A3222', fogColor, fogMix * 0.85);
   const inkCol = mixHexColor(PALETTE.ink, fogColor, fogMix * 0.85);
   const leafMain = mixHexColor(foliageColor, fogColor, fogMix * 0.88);
-  const leafLight = mixHexColor('#22C55E', fogColor, fogMix * 0.9);
-  const leafDark = mixHexColor('#14532D', fogColor, fogMix * 0.88);
-  const lw = Math.max(0.8, 1.7 * scale);
+  const leafLight = mixHexColor('#4ADE80', fogColor, fogMix * 0.9);
+  const leafDark = mixHexColor('#134E2E', fogColor, fogMix * 0.88);
+  const lw = Math.max(0.8, 1.65 * scale);
 
   ctx.save();
 
-  // Dedicated roadside planting pit / brick curb planter + natural ground contact shadow
+  // Ground contact shadow + brick planter pit when on urban sidewalk
+  ctx.fillStyle = 'rgba(30, 27, 24, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(x + 6 * scale, y + 2 * scale, 22 * scale, 7 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+
   if (hasTreePit) {
     ctx.fillStyle = mixHexColor('#A84B32', fogColor, fogMix * 0.85);
     ctx.strokeStyle = inkCol;
-    ctx.lineWidth = Math.max(0.8, 1.5 * scale);
+    ctx.lineWidth = Math.max(0.8, 1.4 * scale);
     ctx.beginPath();
-    ctx.ellipse(x, y + 1 * scale, 19 * scale, 6.8 * scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + 1 * scale, 18.5 * scale, 6.5 * scale, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = mixHexColor('#5C4033', fogColor, fogMix * 0.85);
+    ctx.fillStyle = mixHexColor('#523929', fogColor, fogMix * 0.85);
     ctx.beginPath();
-    ctx.ellipse(x, y, 15 * scale, 4.8 * scale, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    ctx.fillStyle = 'rgba(24, 24, 27, 0.24)';
-    ctx.beginPath();
-    ctx.ellipse(x, y + 1 * scale, 17 * scale, 5.5 * scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y, 14.5 * scale, 4.6 * scale, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
   if (kind === 'COCONUT_TREE') {
-    // Tall slender curved coconut palm (নারকেল গাছ)
-    const topX = x + sway * 1.4;
-    const topY = y - 122 * scale;
-    ctx.strokeStyle = trunkCol;
-    ctx.lineWidth = Math.max(2, 6.5 * scale);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.quadraticCurveTo(x + 10 * scale, y - 62 * scale, topX, topY);
-    ctx.stroke();
+    // Tall tapering curved coconut palm (নারকেল গাছ) with ringed trunk & arched feather fronds
+    const bend = ((Math.round(swayPhase) % 3) - 1) * 9 * scale;
+    const topX = x + bend + sway * 1.4;
+    const topY = y - 126 * scale;
 
-    // Cluster of coconuts under crown
-    ctx.fillStyle = mixHexColor('#78350F', fogColor, fogMix * 0.8);
-    for (const cx of [-4, 4, 0]) {
-      ctx.beginPath();
-      ctx.arc(topX + cx * scale, topY + 5 * scale, 3.6 * scale, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Drooping pinnate fronds
-    ctx.fillStyle = leafMain;
+    ctx.fillStyle = trunkCol;
     ctx.strokeStyle = inkCol;
     ctx.lineWidth = lw * 0.85;
-    for (const ang of [-2.85, -2.25, -1.65, -0.95, -0.35, 0.25]) {
-      const fx = topX + Math.cos(ang) * 26 * scale;
-      const fy = topY + Math.sin(ang) * 12 * scale + 4 * scale;
+    ctx.beginPath();
+    ctx.moveTo(x - 4.8 * scale, y);
+    ctx.quadraticCurveTo(x + bend * 0.5 - 3 * scale, y - 64 * scale, topX - 2 * scale, topY);
+    ctx.lineTo(topX + 2 * scale, topY);
+    ctx.quadraticCurveTo(x + bend * 0.5 + 3.5 * scale, y - 64 * scale, x + 4.8 * scale, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Trunk growth rings
+    ctx.strokeStyle = barkShadow;
+    ctx.lineWidth = Math.max(0.7, 1.1 * scale);
+    for (let r = 1; r <= 7; r++) {
+      const f = r / 8;
+      const rx = x + (topX - x) * f + bend * (0.25 - (f - 0.5) * (f - 0.5)) * 0.5;
+      const ry = y + (topY - y) * f;
+      const hw = (4.5 - f * 2.2) * scale;
       ctx.beginPath();
-      ctx.ellipse(fx, fy, 27 * scale, 5.8 * scale, ang + 0.12, 0, Math.PI * 2);
+      ctx.moveTo(rx - hw, ry);
+      ctx.lineTo(rx + hw, ry);
+      ctx.stroke();
+    }
+
+    // Green-brown coconuts tucked at crown base
+    ctx.fillStyle = mixHexColor('#65A30D', fogColor, fogMix * 0.8);
+    ctx.strokeStyle = inkCol;
+    ctx.lineWidth = lw * 0.65;
+    for (const [cx, cy] of [
+      [-4, 5],
+      [4, 5],
+      [0, 8],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(topX + cx * scale, topY + cy * scale, 3.4 * scale, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
+    }
+
+    // Arching ribbed coconut fronds
+    for (const [ang, len] of [
+      [-2.9, 38],
+      [-2.35, 36],
+      [-1.75, 33],
+      [-1.1, 35],
+      [-0.45, 39],
+      [0.2, 34],
+    ] as const) {
+      const fx = topX + Math.cos(ang) * len * scale;
+      const fy = topY + Math.sin(ang) * len * 0.55 * scale + 11 * scale;
+      const mx = (topX + fx) * 0.5;
+      const my = (topY + fy) * 0.5 - 9 * scale;
+
+      ctx.fillStyle = ang > -1.5 ? leafMain : leafDark;
+      ctx.strokeStyle = inkCol;
+      ctx.lineWidth = lw * 0.7;
+      ctx.beginPath();
+      ctx.moveTo(topX, topY);
+      ctx.quadraticCurveTo(mx, my - 5 * scale, fx, fy);
+      ctx.quadraticCurveTo(mx, my + 7 * scale, topX, topY);
+      ctx.fill();
+      ctx.stroke();
+
+      // Sunlit frond midrib
+      ctx.strokeStyle = leafLight;
+      ctx.lineWidth = Math.max(0.7, 1.1 * scale);
+      ctx.beginPath();
+      ctx.moveTo(topX, topY);
+      ctx.quadraticCurveTo(mx, my, fx, fy);
       ctx.stroke();
     }
     ctx.restore();
@@ -83,31 +183,34 @@ export function drawBangladeshiTree(
   }
 
   if (kind === 'PALM_TREE') {
-    // Upright Tal / Fan-palm (তাল গাছ)
+    // Tall upright Borassus Tal Palm (তাল গাছ) with flared trunk base & fan crown
     const topX = x + sway * 0.8;
-    const topY = y - 114 * scale;
-    ctx.strokeStyle = mixHexColor('#57534E', fogColor, fogMix * 0.85);
-    ctx.lineWidth = Math.max(2.2, 8 * scale);
-    ctx.lineCap = 'round';
+    const topY = y - 118 * scale;
+
+    ctx.fillStyle = mixHexColor('#57534E', fogColor, fogMix * 0.85);
+    ctx.strokeStyle = inkCol;
+    ctx.lineWidth = lw * 0.85;
     ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(topX, topY);
+    ctx.moveTo(x - 6.2 * scale, y);
+    ctx.lineTo(topX - 2.6 * scale, topY);
+    ctx.lineTo(topX + 2.6 * scale, topY);
+    ctx.lineTo(x + 6.2 * scale, y);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = leafMain;
-    ctx.strokeStyle = inkCol;
-    ctx.lineWidth = lw;
-    for (const ang of [-2.55, -2.0, -1.5, -1.0, -0.5]) {
+    for (const ang of [-2.65, -2.15, -1.65, -1.15, -0.65, -0.25]) {
+      const fx = topX + Math.cos(ang) * 24 * scale;
+      const fy = topY + Math.sin(ang) * 18 * scale;
+      ctx.fillStyle = ang > -1.6 ? leafMain : leafDark;
+      ctx.strokeStyle = inkCol;
+      ctx.lineWidth = lw * 0.75;
       ctx.beginPath();
-      ctx.ellipse(
-        topX + Math.cos(ang) * 18 * scale,
-        topY + Math.sin(ang) * 14 * scale,
-        18 * scale,
-        7.5 * scale,
-        ang,
-        0,
-        Math.PI * 2
-      );
+      ctx.moveTo(topX, topY);
+      ctx.lineTo(fx + Math.cos(ang - 0.35) * 8 * scale, fy + Math.sin(ang - 0.35) * 8 * scale);
+      ctx.lineTo(fx + Math.cos(ang) * 6 * scale, fy + Math.sin(ang) * 6 * scale);
+      ctx.lineTo(fx + Math.cos(ang + 0.35) * 8 * scale, fy + Math.sin(ang + 0.35) * 8 * scale);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
     }
@@ -116,108 +219,110 @@ export function drawBangladeshiTree(
   }
 
   if (kind === 'BANYAN_TREE') {
-    // Broad heritage Bangladeshi Banyan (বটগাছ) with aerial prop roots
+    // Heritage Bangladeshi Banyan (বটগাছ) with buttressed trunk, forked limbs & hanging prop roots
     const topX = x + sway * 0.4;
-    const topY = y - 82 * scale;
-    ctx.strokeStyle = trunkCol;
-    ctx.lineWidth = Math.max(3, 13 * scale);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(topX, topY + 14 * scale);
-    ctx.stroke();
+    const topY = y - 84 * scale;
 
-    // Hanging aerial prop roots
-    ctx.lineWidth = Math.max(1, 2.2 * scale);
-    for (const rx of [-22, -12, 13, 24]) {
-      ctx.beginPath();
-      ctx.moveTo(topX + rx * scale, topY + 6 * scale);
-      ctx.lineTo(topX + rx * 0.92 * scale, y - 4 * scale);
-      ctx.stroke();
-    }
-
-    // Wide multi-lobed canopy
-    ctx.fillStyle = leafDark;
+    // Tapered flared trunk
+    ctx.fillStyle = trunkCol;
     ctx.strokeStyle = inkCol;
     ctx.lineWidth = lw;
-    for (const [cx, cy, r] of [
-      [-26, 8, 22],
-      [26, 8, 22],
-      [-14, -10, 26],
-      [14, -10, 26],
-      [0, -16, 28],
-    ]) {
+    ctx.beginPath();
+    ctx.moveTo(x - 10 * scale, y);
+    ctx.quadraticCurveTo(x - 6 * scale, y - 34 * scale, topX - 5 * scale, topY + 12 * scale);
+    ctx.lineTo(topX + 5 * scale, topY + 12 * scale);
+    ctx.quadraticCurveTo(x + 6 * scale, y - 34 * scale, x + 10 * scale, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Main limb forks
+    drawBranch(ctx, topX, topY + 18 * scale, topX - 24 * scale, topY - 4 * scale, 5.5 * scale, trunkCol);
+    drawBranch(ctx, topX, topY + 18 * scale, topX + 24 * scale, topY - 4 * scale, 5.5 * scale, trunkCol);
+
+    // Hanging aerial prop roots
+    ctx.strokeStyle = barkShadow;
+    ctx.lineWidth = Math.max(1, 2 * scale);
+    for (const rx of [-26, -15, 16, 27]) {
       ctx.beginPath();
-      ctx.arc(topX + cx * scale, topY + cy * scale, r * scale, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(topX + rx * scale, topY + 6 * scale);
+      ctx.quadraticCurveTo(topX + rx * 0.96 * scale, (topY + y) * 0.5, topX + rx * 0.9 * scale, y - 2 * scale);
       ctx.stroke();
     }
-    ctx.fillStyle = leafMain;
-    ctx.beginPath();
-    ctx.arc(topX - 6 * scale, topY - 12 * scale, 22 * scale, 0, Math.PI * 2);
-    ctx.fill();
+
+    // Layered multi-lobed banyan crown (rear dark lobes -> front sunlit clusters)
+    drawLeafCluster(ctx, topX - 28 * scale, topY + 4 * scale, 22 * scale, 16 * scale, leafDark, leafMain, leafLight, inkCol, lw * 0.85);
+    drawLeafCluster(ctx, topX + 28 * scale, topY + 4 * scale, 22 * scale, 16 * scale, leafDark, leafMain, leafLight, inkCol, lw * 0.85);
+    drawLeafCluster(ctx, topX, topY - 12 * scale, 32 * scale, 21 * scale, leafDark, leafMain, leafLight, inkCol, lw);
     ctx.restore();
     return;
   }
 
   if (kind === 'TEA_SHADE_TREE') {
-    // Sylhet Albizia tea-garden shade tree (শিরীষ / ছায়াবৃক্ষ)
+    // Sylhet Albizia/Koroi tea-garden shade tree (শিরীষ / ছায়াবৃক্ষ)
     const topX = x + sway * 0.7;
-    const topY = y - 98 * scale;
-    ctx.strokeStyle = trunkCol;
-    ctx.lineWidth = Math.max(2, 7.5 * scale);
+    const topY = y - 102 * scale;
+
+    ctx.fillStyle = trunkCol;
+    ctx.strokeStyle = inkCol;
+    ctx.lineWidth = lw * 0.9;
     ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(topX, topY);
+    ctx.moveTo(x - 4.8 * scale, y);
+    ctx.lineTo(topX - 2.6 * scale, topY + 14 * scale);
+    ctx.lineTo(topX + 2.6 * scale, topY + 14 * scale);
+    ctx.lineTo(x + 4.8 * scale, y);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
 
-    // Flat umbrella canopy
-    ctx.fillStyle = leafMain;
-    ctx.strokeStyle = inkCol;
-    ctx.lineWidth = lw;
-    ctx.beginPath();
-    ctx.ellipse(topX, topY, 38 * scale, 13 * scale, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = leafLight;
-    ctx.beginPath();
-    ctx.ellipse(topX - 6 * scale, topY - 4 * scale, 26 * scale, 8 * scale, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Spreading V-fork branches supporting the umbrella canopy
+    drawBranch(ctx, topX, topY + 16 * scale, topX - 22 * scale, topY + 2 * scale, 3 * scale, trunkCol);
+    drawBranch(ctx, topX, topY + 16 * scale, topX + 22 * scale, topY + 2 * scale, 3 * scale, trunkCol);
+
+    // Wide flat-topped feathery umbrella canopy in two airy tiers
+    drawLeafCluster(ctx, topX - 18 * scale, topY + 2 * scale, 26 * scale, 10 * scale, leafDark, leafMain, leafLight, inkCol, lw * 0.85);
+    drawLeafCluster(ctx, topX + 18 * scale, topY + 2 * scale, 26 * scale, 10 * scale, leafDark, leafMain, leafLight, inkCol, lw * 0.85);
+    drawLeafCluster(ctx, topX, topY - 5 * scale, 32 * scale, 11.5 * scale, leafDark, leafMain, leafLight, inkCol, lw * 0.9);
     ctx.restore();
     return;
   }
 
-  // MANGO_TREE (আম গাছ) with lush rounded crown & golden ripening mangoes
+  // MANGO_TREE (আম গাছ) — gnarled forked trunk, dense shaded lobes & ripening mangoes
   const topX = x + sway * 0.6;
-  const topY = y - 86 * scale;
-  ctx.strokeStyle = trunkCol;
-  ctx.lineWidth = Math.max(2.2, 8.5 * scale);
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.quadraticCurveTo(x + 4 * scale, y - 42 * scale, topX, topY);
-  ctx.stroke();
+  const topY = y - 88 * scale;
 
-  ctx.fillStyle = leafMain;
+  ctx.fillStyle = trunkCol;
   ctx.strokeStyle = inkCol;
-  ctx.lineWidth = lw;
+  ctx.lineWidth = lw * 0.9;
   ctx.beginPath();
-  ctx.arc(topX, topY - 4 * scale, 27 * scale, 0, Math.PI * 2);
-  ctx.arc(topX - 18 * scale, topY + 6 * scale, 19 * scale, 0, Math.PI * 2);
-  ctx.arc(topX + 18 * scale, topY + 6 * scale, 19 * scale, 0, Math.PI * 2);
+  ctx.moveTo(x - 5.8 * scale, y);
+  ctx.quadraticCurveTo(x + 2 * scale, y - 42 * scale, topX - 3.5 * scale, topY + 14 * scale);
+  ctx.lineTo(topX + 3.5 * scale, topY + 14 * scale);
+  ctx.quadraticCurveTo(x + 6 * scale, y - 42 * scale, x + 5.8 * scale, y);
+  ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
+  drawBranch(ctx, topX, topY + 16 * scale, topX - 14 * scale, topY + 4 * scale, 3.6 * scale, trunkCol);
+  drawBranch(ctx, topX, topY + 16 * scale, topX + 14 * scale, topY + 4 * scale, 3.6 * scale, trunkCol);
+
+  drawLeafCluster(ctx, topX - 19 * scale, topY + 6 * scale, 19 * scale, 15 * scale, leafDark, leafMain, leafLight, inkCol, lw * 0.85);
+  drawLeafCluster(ctx, topX + 19 * scale, topY + 6 * scale, 19 * scale, 15 * scale, leafDark, leafMain, leafLight, inkCol, lw * 0.85);
+  drawLeafCluster(ctx, topX, topY - 7 * scale, 26 * scale, 20 * scale, leafDark, leafMain, leafLight, inkCol, lw);
+
   if (fogMix < 0.55) {
     ctx.fillStyle = mixHexColor(PALETTE.marigoldGold, fogColor, fogMix);
+    ctx.strokeStyle = inkCol;
+    ctx.lineWidth = Math.max(0.6, 0.9 * scale);
     for (const [mx, my] of [
-      [-12, 4],
-      [9, -6],
-      [15, 8],
+      [-13, 5],
+      [8, -5],
+      [15, 7],
     ]) {
       ctx.beginPath();
-      ctx.ellipse(topX + mx * scale, topY + my * scale, 3.2 * scale, 4.2 * scale, 0.2, 0, Math.PI * 2);
+      ctx.ellipse(topX + mx * scale, topY + my * scale, 3 * scale, 4 * scale, 0.25, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
     }
   }
   ctx.restore();

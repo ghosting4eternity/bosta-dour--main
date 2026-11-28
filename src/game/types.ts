@@ -1,3 +1,4 @@
+import type { EquippedCosmetics } from './cosmetics';
 import type { ShopIdentity } from './shops';
 
 export type GamePhase =
@@ -24,12 +25,51 @@ export type ObstacleKind =
   | 'BUS'
   | 'TRUCK'
   | 'CNG_TRAFFIC'
+  | 'RICKSHAW_TRAFFIC'
   | 'CAR'
-  | 'MOTORCYCLE';
+  | 'MOTORCYCLE'
+  | 'RAIN_PUDDLE'
+  | 'WOOD_LOG'
+  | 'BICYCLE'
+  | 'VAN_CART';
+
+export type EnvironmentalZoneId =
+  | 'carriageway'
+  | 'nmv_lane'
+  | 'curb'
+  | 'shoulder'
+  | 'footpath'
+  | 'shop_frontage'
+  | 'stall_bay'
+  | 'building_zone'
+  | 'rural_field'
+  | 'water'
+  | 'rooftop';
 
 export type LaneIndex = -1 | 0 | 1;
 
 export type MapId = 'dhaka' | 'chattogram' | 'sylhet';
+
+export type RouteBiome =
+  | 'urban_street'
+  | 'old_alley'
+  | 'waterfront'
+  | 'sloping_city'
+  | 'village_lane'
+  | 'mud_road'
+  | 'paddy_field'
+  | 'canal_crossing'
+  | 'village_market'
+  | 'school_ground'
+  | 'tea_valley'
+  | 'rainy_village';
+
+export type RoadSurfaceStyle =
+  | 'asphalt'
+  | 'brick_lane'
+  | 'mud_road'
+  | 'bamboo_bridge'
+  | 'wet_mud';
 
 export type PropKind =
   | 'BUILDING'
@@ -48,7 +88,18 @@ export type PropKind =
   | 'TEA_BUSH'
   | 'BOAT'
   | 'PORT_CRANE'
-  | 'PEDESTRIAN';
+  | 'PEDESTRIAN'
+  | 'TIN_HOUSE'
+  | 'SCHOOL_HOUSE'
+  | 'MARKET_STALL'
+  | 'PADDY_FIELD'
+  | 'BAMBOO_GROVE'
+  | 'VILLAGE_POND'
+  | 'PLAYGROUND_FIELD'
+  | 'PARKED_BICYCLE'
+  | 'SCHOOL_BAGS'
+  | 'FRIENDS_GROUP'
+  | 'ROOFTOP_KITE';
 
 export interface LandmarkDef {
   id: string;
@@ -81,6 +132,7 @@ export interface DistrictSegmentDef {
   name: string;
   nameBn: string;
   subtitle: string;
+  subtitleBn?: string;
   startX: number;
   endX: number;
   skyTop: string;
@@ -193,10 +245,34 @@ export interface PropEntity {
   districtId?: string;
   shop?: ShopIdentity;
   lateralOffset?: number;
+  zone?: EnvironmentalZoneId;
+  recessedSetback?: number;
   hasTreePit?: boolean;
   hasTransformer?: boolean;
   hasCoiledCable?: boolean;
   crossRoadWire?: boolean;
+}
+
+export type WireLayer = 'electrical' | 'telecom' | 'service_drop' | 'cross_street';
+
+export interface WireSpanEntity {
+  id: number;
+  mapId: MapId;
+  districtId: string;
+  layer: WireLayer;
+  side: -1 | 1;
+  fromX: number;
+  fromYFactor: number;
+  fromZ: number;
+  toX: number;
+  toYFactor: number;
+  toZ: number;
+  /** Depth coordinate in groundX used for unified back-to-front sorting in drawList */
+  depthX: number;
+  sagBase: number;
+  strandCount: number;
+  hasSpliceBox?: boolean;
+  hasMidSpanTie?: boolean;
 }
 
 export interface Particle {
@@ -265,4 +341,9 @@ export interface HudSnapshot {
   platinumUnlocked: boolean;
   bestDistance: number;
   deathReason: string;
+  walletCoins: number;
+  walletGold: number;
+  totalCoinsCollectedLifetime: number;
+  ownedCosmeticIds: string[];
+  equippedCosmetics: EquippedCosmetics;
 }
