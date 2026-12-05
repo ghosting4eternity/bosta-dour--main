@@ -16,16 +16,20 @@ import { BostaEngine, MAP_IDS } from './game/engine';
 import {
   getStoredLanguage,
   getStoredShowControls,
+  getStoredSteeringSensitivity,
   saveLanguage,
   saveShowControls,
+  saveSteeringSensitivity,
   type Language,
 } from './game/i18n';
+import { clampSteeringSensitivity } from './game/steering';
 import { ThreeWorldRenderer } from './game/three/ThreeWorldRenderer';
 import type { HudSnapshot, MapId } from './game/types';
+import { sampleEnvironmentAt } from './game/worldSegments';
 
 type ActiveModal = 'shop' | 'collection' | 'tutorial' | 'achievements' | 'settings' | null;
 
-const SWIPE_THRESHOLD_PX = 34;
+const SWIPE_THRESHOLD_PX = 24;
 const TAP_MAX_MS = 260;
 
 function bodyStateForPhase(phase: HudSnapshot['phase']): string {
@@ -66,7 +70,18 @@ function hudChanged(prev: HudSnapshot, next: HudSnapshot): boolean {
     prev.achievementToast?.title !== next.achievementToast?.title ||
     Boolean(prev.caption) !== Boolean(next.caption) ||
     Boolean(prev.landmarkToast) !== Boolean(next.landmarkToast) ||
-    Boolean(prev.achievementToast) !== Boolean(next.achievementToast)
+    Boolean(prev.achievementToast) !== Boolean(next.achievementToast) ||
+    prev.lane !== next.lane ||
+    prev.combo !== next.combo ||
+    prev.bestCombo !== next.bestCombo ||
+    prev.scoreMultiplier !== next.scoreMultiplier ||
+    prev.reflexScore !== next.reflexScore ||
+    prev.difficultyPhase !== next.difficultyPhase ||
+    prev.activeMoment?.type !== next.activeMoment?.type ||
+    Math.ceil((prev.activeMoment?.remainingSec ?? 0) * 4) !==
+      Math.ceil((next.activeMoment?.remainingSec ?? 0) * 4) ||
+    prev.reflexFeedback?.text !== next.reflexFeedback?.text ||
+    Boolean(prev.reflexFeedback) !== Boolean(next.reflexFeedback)
   );
 }
 
@@ -79,6 +94,15 @@ export default function App() {
     engineRef.current = new BostaEngine({
       onHop: (high) => soundEngine.playHop(high),
       onLaneSwitch: () => soundEngine.playLaneSwitch(),
+      onFastFall: () => soundEngine.playFastFall(),
+      onDodge: (perfect) => soundEngine.playDodge(perfect),
+      onCombo: (comboCount) => soundEngine.playCombo(comboCount),
+      onEventWarning: () => soundEngine.playEventWarning(),
+      onTrafficHorn: (heavy) => soundEngine.playTrafficHorn(heavy),
+      onRickshawBell: (pan) => soundEngine.playRickshawBell(pan),
+      onCngSputter: (pan) => soundEngine.playCngSputter(pan),
+      onMotoRev: (pan) => soundEngine.playMotoRev(pan),
+      onBusAirBrake: (pan) => soundEngine.playBusAirBrake(pan),
       onCoin: () => soundEngine.playCoin(),
       onHistoricalCoin: () => soundEngine.playHistoricalCoin(),
       onDouble2X: () => soundEngine.playDouble2X(),
@@ -96,6 +120,9 @@ export default function App() {
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
   const [volume, setVolume] = useState(() => soundEngine.getVolume());
   const [showControls, setShowControls] = useState(() => getStoredShowControls());
+  const [steeringSensitivity, setSteeringSensitivity] = useState(() =>
+    getStoredSteeringSensitivity()
+  );
   const [activeControlKey, setActiveControlKey] = useState<ControlAction | null>(null);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [citySelectOpen, setCitySelectOpen] = useState(false);
@@ -122,6 +149,10 @@ export default function App() {
     const snap = engine.getSnapshot();
     document.body.dataset.state = bodyStateForPhase(snap.phase);
     document.body.dataset.mapId = snap.mapId;
+    document.body.dataset.lane = String(snap.lane);
+    document.body.dataset.combo = String(snap.combo);
+    document.body.dataset.difficultyPhase = snap.difficultyPhase;
+    document.body.dataset.reflexScore = String(snap.reflexScore);
     setHud(snap);
   }, []);
 
@@ -144,15 +175,31 @@ export default function App() {
     });
   }, []);
 
+  const handleChangeSteeringSensitivity = useCallback((nextSens: number) => {
+    const clamped = clampSteeringSensitivity(nextSens);
+    setSteeringSensitivity(clamped);
+    saveSteeringSensitivity(clamped);
+    engineRef.current?.setSteeringSensitivity(clamped);
+  }, []);
+
+  const handleLaneSwitch = useCallback(
+    (dir: -1 | 1) => {
+      const engine = engineRef.current;
+      if (!engine || engine.phase !== 'playing') return;
+      soundEngine.unlock();
+      flashControlIndicator(dir < 0 ? 'left' : 'right');
+      engine.requestLaneSwitch(dir);
+    },
+    [flashControlIndicator]
+  );
+
   const handleControlAction = useCallback(
-    (action: ControlAction) => {
+    (action: 'jump' | 'fall') => {
       const engine = engineRef.current;
       if (!engine || engine.phase !== 'playing') return;
       soundEngine.unlock();
       flashControlIndicator(action);
-      if (action === 'left') engine.requestLaneSwitch(-1);
-      else if (action === 'right') engine.requestLaneSwitch(1);
-      else if (action === 'jump') engine.requestHighHop();
+      if (action === 'jump') engine.requestHighHop();
       else if (action === 'fall') engine.requestFastFall();
     },
     [flashControlIndicator]
@@ -210,6 +257,7 @@ export default function App() {
     if (!engine) return;
     if (engine.phase === 'playing') {
       engine.phase = 'paused';
+      soundEngine.silenceAmbience();
       syncHudImmediate();
     } else if (engine.phase === 'paused') {
       if (document.activeElement instanceof HTMLElement) {
@@ -339,7 +387,20 @@ export default function App() {
     }
 
     if (params.get('autostart') === '1') {
-      engineRef.current?.startNewRun(validParamMap);
+      const engine = engineRef.current;
+      if (engine) {
+        engine.startNewRun(validParamMap);
+        const rawX = Number(params.get('x'));
+        if (Number.isFinite(rawX) && rawX > 0) {
+          engine.playerX = rawX;
+          engine.invulnTimer = 2.0;
+          engine.step(0.016);
+          engine.obstacles = engine.obstacles.filter(
+            (o) => Math.abs(o.groundX - rawX) > 3.5
+          );
+          engine.invulnTimer = 0;
+        }
+      }
       canvasRef.current?.focus();
     }
     syncHudImmediate();
@@ -411,6 +472,14 @@ export default function App() {
       const prevPhase = engine.phase;
       engine.step(rawDt);
 
+      const envNow = sampleEnvironmentAt(engine.currentMap.id, Math.max(0, engine.playerX));
+      soundEngine.updateAmbience({
+        active: engine.phase === 'playing',
+        rainIntensity: envNow.rainIntensity,
+        trafficDensity: envNow.district.trafficDensity,
+        isRural: envNow.isRural,
+      });
+
       const hasActiveFx =
         engine.trauma > 0.01 ||
         engine.hitFlashTimer > 0 ||
@@ -428,6 +497,10 @@ export default function App() {
         prevSnap = nextSnap;
         document.body.dataset.state = bodyStateForPhase(nextSnap.phase);
         document.body.dataset.mapId = nextSnap.mapId;
+        document.body.dataset.lane = String(nextSnap.lane);
+        document.body.dataset.combo = String(nextSnap.combo);
+        document.body.dataset.difficultyPhase = nextSnap.difficultyPhase;
+        document.body.dataset.reflexScore = String(nextSnap.reflexScore);
         setHud(nextSnap);
         needsStaticRender = true;
       }
@@ -441,6 +514,7 @@ export default function App() {
       cancelAnimationFrame(rafId);
       if (timerId) window.clearTimeout(timerId);
       ro.disconnect();
+      soundEngine.silenceAmbience();
       canvasRef.current = null;
       threeRenderer.dispose();
     };
@@ -514,11 +588,7 @@ export default function App() {
 
       soundEngine.unlock();
 
-      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
-        e.preventDefault();
-        flashControlIndicator('jump');
-        engine.requestHighHop();
-      } else if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
         e.preventDefault();
         flashControlIndicator('left');
         engine.requestLaneSwitch(-1);
@@ -526,6 +596,10 @@ export default function App() {
         e.preventDefault();
         flashControlIndicator('right');
         engine.requestLaneSwitch(1);
+      } else if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+        e.preventDefault();
+        flashControlIndicator('jump');
+        engine.requestHighHop();
       } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
         e.preventDefault();
         flashControlIndicator('fall');
@@ -533,13 +607,33 @@ export default function App() {
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeModal, citySelectOpen, storyIntroMap, flashControlIndicator, handleOpenCitySelect, handlePause, handleToggleMute]);
+    const onBlur = () => {
+      touchStartRef.current = null;
+      soundEngine.silenceAmbience();
+    };
 
-  const touchStartRef = useRef<{ x: number; y: number; time: number; handled: boolean } | null>(
-    null
-  );
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [
+    activeModal,
+    citySelectOpen,
+    storyIntroMap,
+    flashControlIndicator,
+    handleOpenCitySelect,
+    handlePause,
+    handleToggleMute,
+  ]);
+
+  const touchStartRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    didAct: boolean;
+  } | null>(null);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const engine = engineRef.current;
@@ -549,31 +643,39 @@ export default function App() {
       x: e.clientX,
       y: e.clientY,
       time: performance.now(),
-      handled: false,
+      didAct: false,
     };
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const engine = engineRef.current;
     const start = touchStartRef.current;
-    if (!engine || !start || start.handled || engine.phase !== 'playing') return;
+    if (!engine || !start || engine.phase !== 'playing') return;
 
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
 
-    if (Math.abs(dx) >= SWIPE_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy)) {
-      start.handled = true;
-      const dir = dx > 0 ? 1 : -1;
-      flashControlIndicator(dir > 0 ? 'right' : 'left');
+    if (Math.abs(dy) >= SWIPE_THRESHOLD_PX && Math.abs(dy) > Math.abs(dx) * 1.15) {
+      start.x = e.clientX;
+      start.y = e.clientY;
+      start.didAct = true;
+      if (dy < 0) {
+        flashControlIndicator('jump');
+        engine.requestHighHop();
+      } else {
+        flashControlIndicator('fall');
+        engine.requestFastFall();
+      }
+      return;
+    }
+
+    if (Math.abs(dx) >= 22 && Math.abs(dx) >= Math.abs(dy)) {
+      start.x = e.clientX;
+      start.y = e.clientY;
+      start.didAct = true;
+      const dir = dx < 0 ? -1 : 1;
+      flashControlIndicator(dir < 0 ? 'left' : 'right');
       engine.requestLaneSwitch(dir);
-    } else if (dy >= SWIPE_THRESHOLD_PX && Math.abs(dy) > Math.abs(dx)) {
-      start.handled = true;
-      flashControlIndicator('fall');
-      engine.requestFastFall();
-    } else if (dy <= -SWIPE_THRESHOLD_PX && Math.abs(dy) > Math.abs(dx)) {
-      start.handled = true;
-      flashControlIndicator('jump');
-      engine.requestHighHop();
     }
   };
 
@@ -581,7 +683,7 @@ export default function App() {
     const engine = engineRef.current;
     const start = touchStartRef.current;
     touchStartRef.current = null;
-    if (!engine || !start || start.handled || engine.phase !== 'playing') return;
+    if (!engine || !start || start.didAct || engine.phase !== 'playing') return;
 
     if (performance.now() - start.time <= TAP_MAX_MS) {
       flashControlIndicator('jump');
@@ -656,6 +758,7 @@ export default function App() {
           activeControlKey={activeControlKey}
           onToggleMute={handleToggleMute}
           onPause={handlePause}
+          onLaneSwitch={handleLaneSwitch}
           onControlAction={handleControlAction}
         />
       )}
@@ -709,11 +812,13 @@ export default function App() {
         muted={muted}
         volume={volume}
         showControls={showControls}
+        steeringSensitivity={steeringSensitivity}
         onClose={() => setActiveModal(null)}
         onChangeLang={handleChangeLang}
         onToggleMute={handleToggleMute}
         onChangeVolume={handleChangeVolume}
         onToggleShowControls={handleToggleShowControls}
+        onChangeSteeringSensitivity={handleChangeSteeringSensitivity}
         onTestSound={handleTestSound}
         onResetProgress={handleResetProgress}
       />

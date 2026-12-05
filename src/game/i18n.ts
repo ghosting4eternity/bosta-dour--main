@@ -1,10 +1,12 @@
 import type { CosmeticCategory } from './cosmetics';
+import { clampSteeringSensitivity, STEERING_SENSITIVITY_DEFAULT } from './steering';
 import type { MapId } from './types';
 
 export type Language = 'bn' | 'en';
 
 const LANG_STORAGE_KEY = 'bounce_back_lang_v1';
 const CONTROLS_PREF_KEY = 'bounce_back_controls_v1';
+const STEER_SENS_PREF_KEY = 'bounce_back_steer_sens_v1';
 
 export function getStoredLanguage(): Language {
   if (typeof window === 'undefined' || !window.localStorage) return 'bn';
@@ -39,6 +41,26 @@ export function saveShowControls(show: boolean): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     window.localStorage.setItem(CONTROLS_PREF_KEY, show ? 'true' : 'false');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getStoredSteeringSensitivity(): number {
+  if (typeof window === 'undefined' || !window.localStorage) return STEERING_SENSITIVITY_DEFAULT;
+  try {
+    const raw = window.localStorage.getItem(STEER_SENS_PREF_KEY);
+    if (!raw) return STEERING_SENSITIVITY_DEFAULT;
+    return clampSteeringSensitivity(Number(raw));
+  } catch {
+    return STEERING_SENSITIVITY_DEFAULT;
+  }
+}
+
+export function saveSteeringSensitivity(value: number): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(STEER_SENS_PREF_KEY, String(clampSteeringSensitivity(value)));
   } catch {
     // Ignore storage errors
   }

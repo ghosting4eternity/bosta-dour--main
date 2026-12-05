@@ -196,7 +196,66 @@ export function StatusModals({
             </div>
           </div>
 
-          <div className="mt-3 px-3 py-2 rounded-xl bg-[#FAF5E8] border border-[#1E1B18]/30 flex items-center justify-between text-xs font-bold text-[#5C5042]">
+          {/* Reflex Mode Performance Report */}
+          <div
+            data-testid="reflex-performance-report"
+            className="mt-3 p-2.5 rounded-xl bg-[#1E3148]/8 border border-[#1E1B18]/35 text-left"
+          >
+            <div className="flex items-center justify-between text-[11px] font-extrabold text-[#174E3B] mb-1.5">
+              <span>{isEn ? 'Reflex Performance' : 'রিফ্লেক্স পারফরম্যান্স'}</span>
+              <span className="font-mono-num text-[#A84432]">
+                {isEn ? 'Reflex Score' : 'রিফ্লেক্স স্কোর'}: {hud.runStats.reflexScore}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 text-center">
+              <div className="px-2 py-1.5 rounded-lg bg-[#FAF5E8] border border-[#1E1B18]/25">
+                <div className="text-[10px] font-bold text-[#5C5042]">
+                  {isEn ? 'Avoided' : 'এড়িয়েছেন'}
+                </div>
+                <div className="font-mono-num text-sm font-extrabold text-[#1E1B18]">
+                  {hud.runStats.obstaclesAvoided}
+                </div>
+              </div>
+              <div className="px-2 py-1.5 rounded-lg bg-[#FAF5E8] border border-[#1E1B18]/25">
+                <div className="text-[10px] font-bold text-[#5C5042]">
+                  {isEn ? 'Best Combo' : 'সেরা কম্বো'}
+                </div>
+                <div className="font-mono-num text-sm font-extrabold text-[#174E3B]">
+                  {hud.runStats.bestCombo}x
+                </div>
+              </div>
+              <div className="px-2 py-1.5 rounded-lg bg-[#FAF5E8] border border-[#1E1B18]/25">
+                <div className="text-[10px] font-bold text-[#5C5042]">
+                  {isEn ? 'Accuracy' : 'নির্ভুলতা'}
+                </div>
+                <div className="font-mono-num text-sm font-extrabold text-[#1E1B18]">
+                  {hud.runStats.accuracyPct}%
+                </div>
+              </div>
+            </div>
+            <div className="mt-1.5 grid grid-cols-3 gap-1.5 text-[10px] font-bold text-[#5C5042] text-center">
+              <span>
+                {isEn ? 'Response Pace' : 'খেলার সাড়া'}:{' '}
+                <strong className="font-mono-num text-[#1E1B18]">
+                  {hud.runStats.avgReactionMs > 0 ? `${hud.runStats.avgReactionMs}ms` : '—'}
+                </strong>
+              </span>
+              <span>
+                {isEn ? 'Jumps' : 'লাফ'}:{' '}
+                <strong className="font-mono-num text-[#1E1B18]">
+                  {hud.runStats.successfulJumps}
+                </strong>
+              </span>
+              <span>
+                {isEn ? 'Drops' : 'নিচে নামা'}:{' '}
+                <strong className="font-mono-num text-[#1E1B18]">
+                  {hud.runStats.successfulFastFalls}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-2.5 px-3 py-2 rounded-xl bg-[#FAF5E8] border border-[#1E1B18]/30 flex items-center justify-between text-xs font-bold text-[#5C5042]">
             <span>
               {isEn ? 'Total Coins' : 'মোট কয়েন'}:{' '}
               <span className="font-mono-num text-[#1E1B18]">{hud.walletCoins}</span>

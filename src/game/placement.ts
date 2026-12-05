@@ -1,4 +1,5 @@
 import { BUILDING_DEPTH_X } from './shops';
+import { isInsideIntersectionApron } from './roadNetwork';
 import type {
   DistrictSegmentDef,
   EnvironmentalZoneId,
@@ -20,7 +21,8 @@ export type RoadProfileId =
   | 'waterfront_embankment'
   | 'old_alley'
   | 'rural_village'
-  | 'bamboo_bridge';
+  | 'bamboo_bridge'
+  | 'haor_embankment';
 
 export interface LateralBand {
   inner: number;
@@ -51,30 +53,30 @@ export interface RoadZoneLayout {
 
 const URBAN_NMV_LAYOUT: RoadZoneLayout = {
   profile: 'urban_nmv_corridor',
-  hasNmvLane: true,
+  hasNmvLane: false,
   carriagewayEdge: 1.5,
-  nmvLane: { inner: 1.54, outer: 2.08 },
-  curb: { inner: 2.08, outer: 2.22 },
-  shoulder: { inner: 2.22, outer: 2.4 },
-  footpath: { inner: 2.4, outer: 3.06 },
-  shopFrontage: { inner: 3.06, outer: 3.48 },
+  nmvLane: null,
+  curb: { inner: 1.54, outer: 1.68 },
+  shoulder: { inner: 1.68, outer: 2.02 },
+  footpath: { inner: 2.02, outer: 2.98 },
+  shopFrontage: { inner: 2.98, outer: 3.48 },
   buildingInner: 3.48,
   buildingOuter: 5.28,
-  walkOuter: 3.06,
+  walkOuter: 2.98,
   waterInner: null,
-  poleLateralFactor: 2.3,
-  treeLateralFactor: 2.29,
-  pedestrianLateralFactor: 2.7,
-  nmvRickshawLateralFactor: 1.81,
-  stallLateralFactor: 3.28,
-  billboardLateralFactor: 3.34,
-  landmarkGateSpanHalfY: 2.26,
+  poleLateralFactor: 1.84,
+  treeLateralFactor: 1.85,
+  pedestrianLateralFactor: 2.48,
+  nmvRickshawLateralFactor: null,
+  stallLateralFactor: 3.22,
+  billboardLateralFactor: 3.3,
+  landmarkGateSpanHalfY: 2.0,
 };
 
 const WATERFRONT_LAYOUT: RoadZoneLayout = {
   ...URBAN_NMV_LAYOUT,
   profile: 'waterfront_embankment',
-  waterInner: 3.18,
+  waterInner: 3.12,
 };
 
 const OLD_ALLEY_LAYOUT: RoadZoneLayout = {
@@ -143,6 +145,28 @@ const BAMBOO_BRIDGE_LAYOUT: RoadZoneLayout = {
   landmarkGateSpanHalfY: 1.72,
 };
 
+const HAOR_EMBANKMENT_LAYOUT: RoadZoneLayout = {
+  profile: 'haor_embankment',
+  hasNmvLane: false,
+  carriagewayEdge: 1.5,
+  nmvLane: null,
+  curb: { inner: 1.5, outer: 1.66 },
+  shoulder: { inner: 1.66, outer: 1.98 },
+  footpath: { inner: 1.98, outer: 2.48 },
+  shopFrontage: null,
+  buildingInner: 4.2,
+  buildingOuter: 5.8,
+  walkOuter: 2.48,
+  waterInner: 2.52,
+  poleLateralFactor: 1.84,
+  treeLateralFactor: 4.1,
+  pedestrianLateralFactor: 2.22,
+  nmvRickshawLateralFactor: null,
+  stallLateralFactor: 2.72,
+  billboardLateralFactor: 2.76,
+  landmarkGateSpanHalfY: 1.8,
+};
+
 export function resolveRoadZoneLayoutForBiome(
   mapId: MapId,
   biome: RouteBiome,
@@ -152,6 +176,9 @@ export function resolveRoadZoneLayoutForBiome(
 ): RoadZoneLayout {
   if (roadSurface === 'bamboo_bridge' || biome === 'canal_crossing') {
     return BAMBOO_BRIDGE_LAYOUT;
+  }
+  if (roadSurface === 'haor_embankment') {
+    return HAOR_EMBANKMENT_LAYOUT;
   }
   if (mapId === 'sylhet' && isRural) {
     return RURAL_VILLAGE_LAYOUT;
@@ -356,6 +383,41 @@ export const PROP_PLACEMENT_RULES: Record<PropKind, PropPlacementRule> = {
     halfWidthY: 0.2,
     requiresGrounded: true,
   },
+  BUS_STOP: {
+    category: 'utility',
+    allowedZones: ['stall_bay', 'shop_frontage', 'shoulder'],
+    halfWidthX: 0.68,
+    halfWidthY: 0.14,
+    requiresGrounded: true,
+  },
+  TRAFFIC_SIGNAL: {
+    category: 'utility',
+    allowedZones: ['shoulder', 'curb'],
+    halfWidthX: 0.24,
+    halfWidthY: 0.08,
+    requiresGrounded: true,
+  },
+  DIRECTION_BOARD: {
+    category: 'utility',
+    allowedZones: ['shoulder', 'stall_bay', 'shop_frontage'],
+    halfWidthX: 0.34,
+    halfWidthY: 0.09,
+    requiresGrounded: true,
+  },
+  TEA_VENDOR: {
+    category: 'stall',
+    allowedZones: ['footpath', 'stall_bay', 'shop_frontage'],
+    halfWidthX: 0.38,
+    halfWidthY: 0.12,
+    requiresGrounded: true,
+  },
+  STREET_VENDOR: {
+    category: 'stall',
+    allowedZones: ['footpath', 'stall_bay', 'shop_frontage'],
+    halfWidthX: 0.4,
+    halfWidthY: 0.13,
+    requiresGrounded: true,
+  },
   MARKET_STALL: {
     category: 'stall',
     allowedZones: ['stall_bay', 'shop_frontage'],
@@ -365,7 +427,7 @@ export const PROP_PLACEMENT_RULES: Record<PropKind, PropPlacementRule> = {
   },
   RICKSHAW: {
     category: 'vehicle_nmv',
-    allowedZones: ['nmv_lane'],
+    allowedZones: ['carriageway'],
     halfWidthX: 0.55,
     halfWidthY: 0.22,
     requiresGrounded: true,
@@ -386,7 +448,7 @@ export const PROP_PLACEMENT_RULES: Record<PropKind, PropPlacementRule> = {
   },
   PEDESTRIAN: {
     category: 'pedestrian',
-    allowedZones: ['footpath'],
+    allowedZones: ['footpath', 'shoulder'],
     halfWidthX: 0.3,
     halfWidthY: 0.14,
     requiresGrounded: true,
@@ -553,6 +615,22 @@ export function classifyLateralZone(
     return 'rural_field';
   }
 
+  if (layout.profile === 'haor_embankment') {
+    if (absLat >= (layout.waterInner ?? 2.52)) {
+      return 'water';
+    }
+    if (layout.curb && absLat >= layout.curb.inner && absLat < layout.curb.outer) {
+      return 'curb';
+    }
+    if (layout.shoulder && absLat >= layout.shoulder.inner && absLat <= layout.shoulder.outer + 0.02) {
+      return 'shoulder';
+    }
+    if (layout.footpath && absLat > layout.footpath.inner && absLat < layout.footpath.outer) {
+      return 'footpath';
+    }
+    return 'water';
+  }
+
   if (slotRole === 'waterfront_ghat' && layout.waterInner !== null && absLat >= layout.waterInner) {
     return 'water';
   }
@@ -705,6 +783,21 @@ export function resolveDefaultLateralForProp(
         return null;
       }
       return layout.stallLateralFactor;
+    case 'BUS_STOP':
+      if (slotRole === 'waterfront_ghat' || layout.profile === 'bamboo_bridge') {
+        return null;
+      }
+      return layout.shopFrontage
+        ? (layout.shopFrontage.inner + layout.shopFrontage.outer) * 0.5 - 0.02
+        : layout.poleLateralFactor;
+    case 'TRAFFIC_SIGNAL':
+      return layout.shoulder ? layout.poleLateralFactor : null;
+    case 'DIRECTION_BOARD':
+      return layout.shoulder ? layout.poleLateralFactor : layout.stallLateralFactor;
+    case 'TEA_VENDOR':
+    case 'STREET_VENDOR':
+      if (slotRole === 'waterfront_ghat') return null;
+      return layout.footpath ? layout.footpath.outer - 0.14 : null;
     case 'BILLBOARD':
       if (slotRole !== 'stall_bay') {
         return null;
@@ -714,12 +807,15 @@ export function resolveDefaultLateralForProp(
       if (layout.profile === 'bamboo_bridge') {
         return 2.72;
       }
+      if (layout.profile === 'haor_embankment') {
+        return 3.35;
+      }
       if (slotRole === 'waterfront_ghat' && layout.waterInner !== null) {
         return layout.waterInner + 0.88;
       }
       return null;
     case 'TEA_BUSH':
-      return (layout.footpath?.outer ?? 2.52) + 0.12;
+      return (layout.footpath?.outer ?? 2.52) + 0.24;
     case 'BAMBOO_GROVE':
       return layout.profile === 'bamboo_bridge'
         ? 4.1
@@ -751,7 +847,7 @@ export function validateAndPlaceProp(
   candidate: PropEntity,
   ctx: PropValidationContext
 ): PropEntity | null {
-  const { layout, slotRole, existingProps, landmarks } = ctx;
+  const { mapId, layout, slotRole, existingProps, landmarks } = ctx;
   const rule = PROP_PLACEMENT_RULES[candidate.kind];
 
   const lat = candidate.lateralOffset ?? resolveDefaultLateralForProp(candidate.kind, layout, slotRole);
@@ -762,6 +858,18 @@ export function validateAndPlaceProp(
   const zone = classifyLateralZone(layout, lat, slotRole, candidate.kind);
   if (!rule.allowedZones.includes(zone)) {
     return null;
+  }
+
+  // Keep perpendicular cross-road openings clear of buildings, poles, trees, stalls, and footpath clutter
+  if (
+    candidate.kind !== 'TRAFFIC_SIGNAL' &&
+    candidate.kind !== 'DIRECTION_BOARD' &&
+    candidate.kind !== 'ROOFTOP_KITE'
+  ) {
+    const checkX = getPropCenterX(candidate);
+    if (isInsideIntersectionApron(mapId, checkX, candidate.side, rule.halfWidthX * 0.45)) {
+      return null;
+    }
   }
 
   // Keep tall roadside street props (trees, poles, stalls, billboards, rickshaws) clear of LandmarkGates
@@ -792,6 +900,7 @@ export function validateAndPlaceProp(
     const testBounds = getPropFootprintBounds(testProp, layout);
     for (const other of existingProps) {
       if (other.side !== testProp.side || other.kind === 'ROOFTOP_KITE') continue;
+      if (testProp.segmentId && other.segmentId && testProp.segmentId !== other.segmentId) continue;
       if (Math.abs(other.groundX - testProp.groundX) > 6.5) continue;
 
       // Parked bicycles may sit cleanly at the edge of an open stall bay or rural house yard outside the main building wall
@@ -893,6 +1002,10 @@ export function validateScenePlacement(
       continue;
     }
 
+    if (p.kind === 'PEDESTRIAN' && p.pedAnim?.isCrossing) {
+      continue;
+    }
+
     const zone = p.zone ?? classifyLateralZone(layout, lat, slotRole, p.kind);
     if (!rule.allowedZones.includes(zone)) {
       violations.push({
@@ -931,6 +1044,8 @@ export function validateScenePlacement(
     for (let j = i + 1; j < props.length; j++) {
       const q = props[j];
       if (q.side !== p.side || q.kind === 'ROOFTOP_KITE') continue;
+      if (p.segmentId && q.segmentId && p.segmentId !== q.segmentId) continue;
+      if (q.kind === 'PEDESTRIAN' && q.pedAnim?.isCrossing) continue;
       if (Math.abs(q.groundX - p.groundX) > 6.0) continue;
       const envQ = sampleEnvironmentAt(mapId, Math.max(0, q.groundX));
       const layoutQ = resolveRoadZoneLayoutForBiome(
@@ -963,9 +1078,14 @@ export function validateScenePlacement(
         o.kind === 'TRUCK' ||
         o.kind === 'CAR' ||
         o.kind === 'CNG_TRAFFIC' ||
+        o.kind === 'EASY_BIKE' ||
+        o.kind === 'LEGUNA' ||
         o.kind === 'VAN_CART' ||
         o.kind === 'MANHOLE' ||
-        o.kind === 'POTHOLE')
+        o.kind === 'POTHOLE' ||
+        o.kind === 'SPEED_BREAKER' ||
+        o.kind === 'ROADWORK_BARRICADE' ||
+        o.kind === 'VENDING_CART')
     ) {
       violations.push({
         entityKind: o.kind,
@@ -977,7 +1097,16 @@ export function validateScenePlacement(
 
     for (let j = i + 1; j < obstacles.length; j++) {
       const b = obstacles[j];
-      if (o.lane !== b.lane) continue;
+      if (o.segmentId && b.segmentId && o.segmentId !== b.segmentId) continue;
+      const latA = o.lanePos ?? o.lane;
+      const latB = b.lanePos ?? b.lane;
+      // Footpath-riding motorbikes outside the main carriageway lanes keep separate lateral tracks
+      if (Math.abs(latA) > 1.38 || Math.abs(latB) > 1.38) {
+        if (Math.abs(latA - latB) >= 0.4) continue;
+      }
+      const laneA = Math.round(latA);
+      const laneB = Math.round(latB);
+      if (laneA !== laneB) continue;
       const minGap = (o.footprintX + b.footprintX) * 0.5 + 0.2;
       if (Math.abs(o.groundX - b.groundX) < minGap) {
         violations.push({

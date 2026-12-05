@@ -1,5 +1,12 @@
 import { smoothstep } from '../perspective';
-import type { MapId } from '../types';
+import {
+  computeFlyoverAndBranchElevationY,
+  sampleLocalSpineAt,
+  type LocalSpineTable,
+  type SpineSample,
+} from '../roadSpline';
+import { headingToBasis, normalizeAngleRad } from '../roadGraph';
+import type { ActiveBranchState, MapId, RoadPointSample } from '../types';
 
 /** Lateral width (metres) of one game lane unit (-1, 0, +1). */
 export const LANE_WORLD_WIDTH = 2.6;
@@ -75,6 +82,20 @@ export function computeHillProfileY(mapId: MapId, groundX: number): number {
 }
 
 /**
+ * Full 3D elevation combining regional terrain profile with flyover ramps & active branch elevation.
+ */
+export function computeFullElevationY(
+  mapId: MapId,
+  groundX: number,
+  activeBranch?: ActiveBranchState | null
+): number {
+  return (
+    computeHillProfileY(mapId, groundX) +
+    computeFlyoverAndBranchElevationY(mapId, groundX, activeBranch)
+  );
+}
+
+/**
  * Maps BostaEngine world coordinates (groundX, lateral, engineZ) into right-handed Three.js space
  * anchored longitudinally around activeX (playerX during play, titleScrollX on title).
  * Keeping Z relative to activeX guarantees zero floating-point precision jitter at 916 km+.
@@ -94,6 +115,39 @@ export function engineToThreeWorld(
   return out;
 }
 
+const _tmpSpineSample: SpineSample = {
+  s: 0,
+  x: 0,
+  y: 0,
+  z: 0,
+  headingRad: 0,
+  tx: 0,
+  tz: -1,
+  nx: 1,
+  nz: 0,
+  kappa: 0,
+};
+
+/**
+ * Projects (groundX, lateral, engineZ) onto the curved local 3D road spline table.
+ * Returns headingRad so callers can orient vehicles, buildings, poles, and gates along the curve.
+ */
+export function splineToThreeWorld(
+  spine: LocalSpineTable,
+  groundX: number,
+  lateral: number,
+  engineZ: number,
+  roadScale = 1,
+  out: ThreeVec3Like = { x: 0, y: 0, z: 0 }
+): number {
+  const s = sampleLocalSpineAt(spine, groundX, _tmpSpineSample);
+  const latMeters = lateral * roadScale * LANE_WORLD_WIDTH;
+  out.x = s.x + s.nx * latMeters;
+  out.y = s.y + engineZ * ENGINE_Z_TO_METERS;
+  out.z = s.z + s.nz * latMeters;
+  return s.headingRad;
+}
+
 export function dampScalar(current: number, target: number, lambda: number, dt: number): number {
   return target + (current - target) * Math.exp(-lambda * Math.max(0, dt));
 }
@@ -110,7 +164,7 @@ export interface CameraTargetPose {
 
 /**
  * Computes ideal third-person chase camera or title-screen flyover camera pose
- * based on viewport aspect ratio, player lateral lane, jump height, and speed.
+ * based on viewport aspect ratio, player lateral lane, jump height, speed, and optional curved spline.
  */
 export function computeDesiredCameraPose(params: {
   phase: 'title' | 'playing' | 'paused' | 'revive' | 'gameover';
@@ -121,42 +175,182 @@ export function computeDesiredCameraPose(params: {
   speedMult: number;
   aspect: number;
   elapsedSec: number;
+  spine?: LocalSpineTable;
+  activeBranch?: ActiveBranchState | null;
+  roadWidthScale?: number;
 }): CameraTargetPose {
-  const { phase, mapId, activeX, lanePos, playerZ, speedMult, aspect, elapsedSec } = params;
-  const baseTerrainY = computeHillProfileY(mapId, activeX);
-  const aheadTerrainY = computeHillProfileY(mapId, activeX + 5.5);
+  const {
+    phase,
+    mapId,
+    activeX,
+    lanePos,
+    playerZ,
+    speedMult,
+    aspect,
+    elapsedSec,
+    spine,
+    activeBranch,
+    roadWidthScale = 1,
+  } = params;
+  const baseTerrainY = computeFullElevationY(mapId, activeX, activeBranch);
+  const aheadTerrainY = computeFullElevationY(mapId, activeX + 5.5, activeBranch);
   const slopeBias = (aheadTerrainY - baseTerrainY) * 0.35;
 
   const isPortrait = aspect < 0.85;
   const isNarrow = aspect < 1.15;
 
+  // Sample near + far curve lookahead so camera rotates smoothly into upcoming turns & junctions
+  let aheadLookCurveX = 0;
+  let aheadLookCurveZ = -15.5;
+  let backCamOffsetX = 0;
+  if (spine) {
+    const nearLook = sampleLocalSpineAt(spine, activeX + 4.8);
+    const farLook = sampleLocalSpineAt(spine, activeX + 9.4);
+    aheadLookCurveX = nearLook.x * 0.56 + farLook.x * 0.22;
+    aheadLookCurveZ = nearLook.z * 0.72 + farLook.z * 0.28;
+    const backSample = sampleLocalSpineAt(spine, activeX - 2.6);
+    backCamOffsetX = backSample.x * 0.45;
+  }
+
   if (phase === 'title') {
-    // Showcase angle keeping player framed in lower-center while revealing vibrant 3D street ahead
     const swayX = Math.sin(elapsedSec * 0.42) * 0.95;
     const baseFov = isPortrait ? 60 : isNarrow ? 54 : 48;
     return {
-      posX: swayX,
+      posX: swayX + backCamOffsetX * 0.4,
       posY: baseTerrainY + (isPortrait ? 4.35 : 3.75),
       posZ: isPortrait ? 8.8 : 7.4,
-      lookX: swayX * 0.25,
+      lookX: swayX * 0.25 + aheadLookCurveX * 0.85,
       lookY: baseTerrainY + 1.85 + slopeBias,
-      lookZ: -14.5,
+      lookZ: spine ? aheadLookCurveZ : -14.5,
       fov: baseFov,
     };
   }
 
-  const playerWorldX = lanePos * LANE_WORLD_WIDTH;
+  const playerWorldX = lanePos * LANE_WORLD_WIDTH * roadWidthScale;
   const playerJumpMeters = playerZ * ENGINE_Z_TO_METERS;
   const baseFov = isPortrait ? 64 : isNarrow ? 57 : 52;
   const speedFovBoost = Math.max(0, speedMult - 0.95) * 4.5;
 
   return {
-    posX: playerWorldX * 0.72,
+    posX: playerWorldX * 0.76 + backCamOffsetX * 0.48,
     posY: baseTerrainY + (isPortrait ? 5.2 : 4.45) + playerJumpMeters * 0.36 + Math.max(0, -slopeBias * 0.4),
     posZ: isPortrait ? 9.6 : 8.1,
-    lookX: playerWorldX * 0.54,
+    lookX: playerWorldX * 0.56 + aheadLookCurveX * 0.88,
     lookY: baseTerrainY + 1.55 + playerJumpMeters * 0.28 + slopeBias,
-    lookZ: -15.5,
+    lookZ: spine ? aheadLookCurveZ : -15.5,
     fov: baseFov + speedFovBoost,
   };
 }
+
+export interface WorldOrigin2D {
+  x: number;
+  z: number;
+}
+
+/**
+ * Shortest-arc exponential angular damping in radians across the +-PI boundary.
+ */
+export function dampAngle(current: number, target: number, lambda: number, dt: number): number {
+  const diff = normalizeAngleRad(target - current);
+  const factor = 1 - Math.exp(-lambda * Math.max(0, dt));
+  return normalizeAngleRad(current + diff * factor);
+}
+
+/**
+ * Projects a RoadPointSample + lateral offset (in game lane units) + vertical engineZ
+ * into right-handed Three.js space centered around `origin` (for float precision).
+ */
+export function segmentPointToThreeWorld(
+  sample: RoadPointSample,
+  lateral: number,
+  engineZ: number,
+  roadScale = 1,
+  origin: WorldOrigin2D = { x: 0, z: 0 },
+  out: ThreeVec3Like = { x: 0, y: 0, z: 0 }
+): ThreeVec3Like {
+  const latMeters = lateral * roadScale * LANE_WORLD_WIDTH;
+  out.x = sample.wx - origin.x + sample.nx * latMeters;
+  out.y = sample.wy + engineZ * ENGINE_Z_TO_METERS;
+  out.z = sample.wz - origin.z + sample.nz * latMeters;
+  return out;
+}
+
+/**
+ * World-space third-person chase camera that orbits smoothly behind `playerWorldPos`
+ * along `-T(camHeadingRad)` as the player turns onto connected roads.
+ */
+export function computeWorldCameraPose(params: {
+  phase: 'title' | 'playing' | 'paused' | 'revive' | 'gameover';
+  playerWorldPos: { wx: number; wy: number; wz: number };
+  aheadWorldPos?: { wx: number; wy: number; wz: number };
+  camHeadingRad: number;
+  lanePos: number;
+  playerZ: number;
+  speedMult: number;
+  aspect: number;
+  elapsedSec: number;
+  origin?: WorldOrigin2D;
+}): CameraTargetPose {
+  const {
+    phase,
+    playerWorldPos,
+    aheadWorldPos,
+    camHeadingRad,
+    playerZ,
+    speedMult,
+    aspect,
+    elapsedSec,
+    origin = { x: 0, z: 0 },
+  } = params;
+
+  const px = playerWorldPos.wx - origin.x;
+  const py = playerWorldPos.wy;
+  const pz = playerWorldPos.wz - origin.z;
+  const basis = headingToBasis(camHeadingRad);
+
+  const isPortrait = aspect < 0.85;
+  const isNarrow = aspect < 1.15;
+
+  const aheadY = aheadWorldPos ? aheadWorldPos.wy : py;
+  const slopeBias = (aheadY - py) * 0.35;
+
+  if (phase === 'title') {
+    const swayLat = Math.sin(elapsedSec * 0.42) * 0.95;
+    const camBack = isPortrait ? 8.8 : 7.4;
+    const lookFwd = 14.5;
+    const baseFov = isPortrait ? 60 : isNarrow ? 54 : 48;
+    return {
+      posX: px - basis.tx * camBack + basis.nx * swayLat,
+      posY: py + (isPortrait ? 4.35 : 3.75),
+      posZ: pz - basis.tz * camBack + basis.nz * swayLat,
+      lookX: px + basis.tx * lookFwd + basis.nx * (swayLat * 0.25),
+      lookY: py + 1.85 + slopeBias,
+      lookZ: pz + basis.tz * lookFwd + basis.nz * (swayLat * 0.25),
+      fov: baseFov,
+    };
+  }
+
+  const jumpMeters = playerZ * ENGINE_Z_TO_METERS;
+  const camBack = isPortrait ? 9.8 : 8.3;
+  const lookFwd = 15.5;
+  const baseFov = isPortrait ? 64 : isNarrow ? 57 : 52;
+  const speedFovBoost = Math.max(0, speedMult - 0.95) * 4.5;
+
+  const rawAheadX = aheadWorldPos ? aheadWorldPos.wx - origin.x : px + basis.tx * lookFwd;
+  const rawAheadZ = aheadWorldPos ? aheadWorldPos.wz - origin.z : pz + basis.tz * lookFwd;
+  const straightLookX = px + basis.tx * lookFwd;
+  const straightLookZ = pz + basis.tz * lookFwd;
+  const lookX = straightLookX * 0.72 + rawAheadX * 0.28;
+  const lookZ = straightLookZ * 0.72 + rawAheadZ * 0.28;
+
+  return {
+    posX: px - basis.tx * camBack,
+    posY: py + (isPortrait ? 5.25 : 4.5) + jumpMeters * 0.36 + Math.max(0, -slopeBias * 0.4),
+    posZ: pz - basis.tz * camBack,
+    lookX,
+    lookY: py + 1.55 + jumpMeters * 0.28 + slopeBias,
+    lookZ,
+    fov: baseFov + speedFovBoost,
+  };
+}
+

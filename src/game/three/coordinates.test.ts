@@ -3,9 +3,12 @@ import test from 'node:test';
 import {
   computeDesiredCameraPose,
   computeHillProfileY,
+  computeWorldCameraPose,
+  dampAngle,
   dampScalar,
   engineToThreeWorld,
   LANE_WORLD_WIDTH,
+  segmentPointToThreeWorld,
   TILE_WORLD_LEN,
 } from './coordinates';
 
@@ -60,3 +63,61 @@ test('camera pose widens FOV on mobile portrait and dampScalar converges smoothl
   const damped = dampScalar(0, 10, 8, 0.1);
   assert.ok(damped > 4 && damped < 9);
 });
+
+test('dampAngle wraps cleanly across +-PI and world camera orbits behind heading', () => {
+  // +170 deg -> -170 deg is +20 deg (not -340 deg!)
+  const start = (170 * Math.PI) / 180;
+  const target = (-170 * Math.PI) / 180;
+  const next = dampAngle(start, target, 8, 0.05);
+  assert.ok(next > start || next < target, `Expected shortest wrap toward -170deg, got ${next}`);
+
+  const worldPos = segmentPointToThreeWorld(
+    {
+      s: 10,
+      wx: 20,
+      wy: 0,
+      wz: -30,
+      headingRad: -Math.PI / 2,
+      tx: -1,
+      tz: 0,
+      nx: 0,
+      nz: -1,
+      kappa: 0,
+      roadScale: 1,
+    },
+    1,
+    0,
+    1,
+    { x: 5, z: -10 }
+  );
+  assert.equal(worldPos.x, 15);
+  assert.equal(worldPos.z, -20 - LANE_WORLD_WIDTH);
+
+  // Facing -X (-90 deg): camera must sit behind at +X and look ahead toward -X
+  const camLeft = computeWorldCameraPose({
+    phase: 'playing',
+    playerWorldPos: { wx: -40, wy: 0, wz: -90 },
+    camHeadingRad: -Math.PI / 2,
+    lanePos: 0,
+    playerZ: 0,
+    speedMult: 1,
+    aspect: 16 / 9,
+    elapsedSec: 1,
+  });
+  assert.ok(camLeft.posX > -40 && camLeft.lookX < -40);
+  assert.ok(Math.abs(camLeft.posZ - -90) < 1e-6);
+
+  // Facing +X (+90 deg): camera must sit behind at -X and look ahead toward +X
+  const camRight = computeWorldCameraPose({
+    phase: 'playing',
+    playerWorldPos: { wx: 40, wy: 0, wz: -90 },
+    camHeadingRad: Math.PI / 2,
+    lanePos: 0,
+    playerZ: 0,
+    speedMult: 1,
+    aspect: 16 / 9,
+    elapsedSec: 1,
+  });
+  assert.ok(camRight.posX < 40 && camRight.lookX > 40);
+});
+

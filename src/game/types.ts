@@ -19,19 +19,60 @@ export type PlayerAnimState =
   | 'recovering'
   | 'gameover';
 
+export type RoadTypologyId =
+  | 'urban_arterial'
+  | 'commercial_city'
+  | 'mixed_urban'
+  | 'narrow_residential'
+  | 'old_dhaka_lane'
+  | 'market_road'
+  | 'school_institutional'
+  | 'flyover_approach'
+  | 'rural_paved'
+  | 'rural_brick'
+  | 'earthen_village'
+  | 'river_canal_wetland';
+
+export type IntersectionKind =
+  | 'four_way'
+  | 'three_way'
+  | 't_junction'
+  | 'market_crossing'
+  | 'narrow_lane'
+  | 'roundabout_apron'
+  | 'flyover_ramp'
+  | 'service_merge';
+
+export type TrafficSignalColor = 'green' | 'amber' | 'red';
+
+export type TrafficCongestionLevel =
+  | 'light'
+  | 'moderate'
+  | 'heavy'
+  | 'stop_and_go'
+  | 'jam';
+
 export type ObstacleKind =
   | 'POTHOLE'
   | 'MANHOLE'
+  | 'SPEED_BREAKER'
+  | 'ROADWORK_BARRICADE'
+  | 'VENDING_CART'
+  | 'FALLEN_BRANCH'
   | 'BUS'
   | 'TRUCK'
   | 'CNG_TRAFFIC'
   | 'RICKSHAW_TRAFFIC'
+  | 'EASY_BIKE'
+  | 'LEGUNA'
   | 'CAR'
   | 'MOTORCYCLE'
   | 'RAIN_PUDDLE'
   | 'WOOD_LOG'
   | 'BICYCLE'
-  | 'VAN_CART';
+  | 'VAN_CART'
+  | 'OVERHEAD_BARRIER'
+  | 'CONSTRUCTION_GANTRY';
 
 export type EnvironmentalZoneId =
   | 'carriageway'
@@ -67,6 +108,10 @@ export type RouteBiome =
 export type RoadSurfaceStyle =
   | 'asphalt'
   | 'brick_lane'
+  | 'hbb_brick'
+  | 'bfs_brick'
+  | 'concrete'
+  | 'haor_embankment'
   | 'mud_road'
   | 'bamboo_bridge'
   | 'wet_mud';
@@ -76,6 +121,11 @@ export type PropKind =
   | 'UNIVERSITY_HALL'
   | 'METRO_PILLAR'
   | 'TEA_STALL'
+  | 'BUS_STOP'
+  | 'TRAFFIC_SIGNAL'
+  | 'DIRECTION_BOARD'
+  | 'TEA_VENDOR'
+  | 'STREET_VENDOR'
   | 'POLE'
   | 'RICKSHAW'
   | 'CNG'
@@ -185,13 +235,68 @@ export interface MapDef {
   landmarks: LandmarkDef[];
 }
 
+export type CngTeslaProfile =
+  | 'gap_sprinter'
+  | 'zig_zag'
+  | 'brake_checker'
+  | 'stop_and_go';
+
+export interface TrafficAgentState {
+  desiredSpeed: number;
+  maxAccel: number;
+  comfortableDecel: number;
+  minGap: number;
+  timeHeadway: number;
+  canWeave: boolean;
+  targetLane: LaneIndex;
+  busDwellRemaining?: number;
+  dwelledStopId?: string;
+  busPulledOut?: boolean;
+  emergingArm?: -1 | 1;
+  teslaProfile?: CngTeslaProfile;
+  footpathRider?: boolean;
+  footpathSide?: -1 | 1;
+}
+
 export interface ObstacleEntity {
   id: number;
   kind: ObstacleKind;
   groundX: number;
+  segmentId?: string;
+  segmentS?: number;
+  worldX?: number;
+  worldY?: number;
+  worldZ?: number;
+  worldHeadingRad?: number;
   lane: LaneIndex;
+  /** Continuous lateral position for smooth lane merges and turning traffic */
+  lanePos?: number;
+  /** Yaw heading in radians for turning or lane-changing vehicles */
+  headingRad?: number;
+  /** Cumulative wheel rotation angle in radians */
+  wheelSpin?: number;
+  /** Whether brake taillights should glow */
+  braking?: boolean;
+  /** Dynamic IDM traffic agent state */
+  traffic?: TrafficAgentState;
   footprintX: number;
   height: number;
+  /** Minimum clearance height for overhead/gantry hazards (grounded/auto-hop passes below if z < minHeight) */
+  minHeight?: number;
+  /** Expected counter-action for reflex tracking */
+  counterAction?: 'dodge' | 'jump' | 'fast_fall';
+  /** Telegraph countdown before a lane merge begins (seconds) */
+  telegraphTimer?: number;
+  /** Direction of telegraphed lane shift (-1 left, +1 right) */
+  laneCueDir?: -1 | 1;
+  /** Simulation time when obstacle entered reaction threat window */
+  enteredThreatAtSec?: number;
+  /** Simulation time when player issued matching counter-action */
+  reactedAtSec?: number;
+  /** True once obstacle has been scored as avoided/dodged */
+  clearedScored?: boolean;
+  /** True if near-miss bonus already awarded */
+  nearMissAwarded?: boolean;
   caption: string;
   hit: boolean;
   vx: number;
@@ -204,6 +309,8 @@ export interface CoinEntity {
   id: number;
   kind: CoinKind;
   groundX: number;
+  segmentId?: string;
+  segmentS?: number;
   lane: LaneIndex;
   /** Continuous lateral ground position used when Magnet smoothly pulls coins */
   lanePos?: number;
@@ -223,6 +330,8 @@ export interface LandmarkEntity {
   nameBn: string;
   history: string;
   groundX: number;
+  segmentId?: string;
+  segmentS?: number;
   accentColor: string;
   secondaryColor?: string;
   goldAward?: number;
@@ -234,9 +343,26 @@ export interface LandmarkEntity {
   triggered: boolean;
 }
 
+export interface PedestrianAnimState {
+  walkSpeed: number;
+  walkDir: -1 | 1;
+  walkPhase: number;
+  baseGroundX: number;
+  baseLateral: number;
+  isCrossing?: boolean;
+  crossingProgress?: number;
+  crosswalkInterId?: string;
+  heightScale?: number;
+  isStudent?: boolean;
+  carryProp?: 'none' | 'bag' | 'basket' | 'umbrella';
+  footpathStepOffset?: number;
+}
+
 export interface PropEntity {
   id: number;
   groundX: number;
+  segmentId?: string;
+  segmentS?: number;
   side: -1 | 1;
   kind: PropKind;
   variant: number;
@@ -251,6 +377,7 @@ export interface PropEntity {
   hasTransformer?: boolean;
   hasCoiledCable?: boolean;
   crossRoadWire?: boolean;
+  pedAnim?: PedestrianAnimState;
 }
 
 export type WireLayer = 'electrical' | 'telecom' | 'service_drop' | 'cross_street';
@@ -259,6 +386,9 @@ export interface WireSpanEntity {
   id: number;
   mapId: MapId;
   districtId: string;
+  segmentId?: string;
+  fromS?: number;
+  toS?: number;
   layer: WireLayer;
   side: -1 | 1;
   fromX: number;
@@ -279,6 +409,11 @@ export interface Particle {
   active: boolean;
   groundX: number;
   groundY: number;
+  segmentId?: string;
+  segmentS?: number;
+  worldX?: number;
+  worldY?: number;
+  worldZ?: number;
   z: number;
   vx: number;
   vy: number;
@@ -309,6 +444,148 @@ export interface AchievementToast {
   timer: number;
 }
 
+export type BranchArmChoice = 'left' | 'center' | 'right';
+
+export type NetworkJunctionType =
+  | 't_headon'
+  | 't_left'
+  | 't_right'
+  | 'four_way'
+  | 'y_junction'
+  | 'split_merge'
+  | 'merge_in'
+  | 'curved_bend';
+
+export interface RoadPointSample {
+  s: number;
+  wx: number;
+  wy: number;
+  wz: number;
+  headingRad: number;
+  tx: number;
+  tz: number;
+  nx: number;
+  nz: number;
+  kappa: number;
+  roadScale: number;
+}
+
+export interface BranchArmSpec {
+  label: string;
+  labelBn: string;
+  extraCurvature: number;
+  extraElevation?: number;
+  widthMult?: number;
+  roadSurfaceOverride?: RoadSurfaceStyle;
+  congestionBoost?: number;
+}
+
+export interface BranchJunctionDef {
+  id: string;
+  mapId: MapId;
+  groundX: number;
+  endX: number;
+  name: string;
+  nameBn: string;
+  leftArm?: BranchArmSpec;
+  centerArm: BranchArmSpec;
+  rightArm?: BranchArmSpec;
+}
+
+export interface ActiveBranchState {
+  junctionId: string;
+  arm: BranchArmChoice;
+  label: string;
+  labelBn: string;
+  startX: number;
+  endX: number;
+  extraCurvature: number;
+  extraElevation: number;
+  widthMult: number;
+  roadSurfaceOverride?: RoadSurfaceStyle;
+  congestionBoost: number;
+}
+
+export interface BranchPromptSnapshot {
+  junctionId: string;
+  junctionType?: NetworkJunctionType;
+  junctionName: string;
+  junctionNameBn: string;
+  leftLabel?: string;
+  leftLabelBn?: string;
+  centerLabel?: string;
+  centerLabelBn?: string;
+  rightLabel?: string;
+  rightLabelBn?: string;
+  chosenArm: BranchArmChoice;
+  defaultArm?: BranchArmChoice;
+  distanceTiles: number;
+}
+
+export type RandomEventType =
+  | 'merging_rickshaw'
+  | 'cng_junction_slowdown'
+  | 'moto_gap_filter'
+  | 'bus_pullout'
+  | 'pedestrian_cross_alert'
+  | 'bicycle_side_entry'
+  | 'cart_bottleneck'
+  | 'post_bend_pothole'
+  | 'construction_narrowing'
+  | 'traffic_squeeze'
+  | 'sudden_merge'
+  | 'bus_stop_rush'
+  | 'market_rush'
+  | 'road_repair'
+  | 'moving_gap'
+  | 'rapid_sequence'
+  | 'coin_temptation'
+  | 'tesla_moment'
+  | 'footpath_invasion'
+  | 'bus_departure'
+  | 'pedestrian_dart';
+
+export type DifficultyPhase = 'beginner' | 'intermediate' | 'advanced' | 'expert';
+
+export type SpecialMomentType =
+  | 'reflex_rush'
+  | 'coin_storm'
+  | 'traffic_wave'
+  | 'focus_burst';
+
+export interface ActiveSpecialMoment {
+  type: SpecialMomentType;
+  label: string;
+  labelBn: string;
+  remainingSec: number;
+  totalSec: number;
+}
+
+export interface ReflexFeedbackPopup {
+  text: string;
+  kind: 'combo' | 'perfect' | 'near_miss' | 'moment' | 'warning';
+  multiplier: number;
+  timer: number;
+}
+
+export interface ReflexRunStats {
+  obstaclesAvoided: number;
+  successfulJumps: number;
+  successfulFastFalls: number;
+  successfulDodges: number;
+  nearMisses: number;
+  perfectDodges: number;
+  missedOpportunities: number;
+  combo: number;
+  bestCombo: number;
+  multiplier: number;
+  avgReactionMs: number;
+  accuracyPct: number;
+  reflexScore: number;
+  difficultyPhase: DifficultyPhase;
+  specialMomentsCompleted: number;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   mapId: MapId;
@@ -328,6 +605,7 @@ export interface HudSnapshot {
   reviveCost: number;
   revivesUsed: number;
   speedMult: number;
+  lane: LaneIndex;
   playerState: PlayerState;
   caption: CaptionPopup | null;
   landmarkToast: LandmarkToast | null;
@@ -346,4 +624,20 @@ export interface HudSnapshot {
   totalCoinsCollectedLifetime: number;
   ownedCosmeticIds: string[];
   equippedCosmetics: EquippedCosmetics;
+  branchPrompt: BranchPromptSnapshot | null;
+  activeBranch: { label: string; labelBn: string; progressPct: number } | null;
+  playerHeadingDeg?: number;
+  currentSegmentId?: string;
+  targetSegmentId?: string | null;
+  isTurning?: boolean;
+  combo: number;
+  bestCombo: number;
+  scoreMultiplier: number;
+  reflexScore: number;
+  avgReactionMs: number;
+  accuracyPct: number;
+  difficultyPhase: DifficultyPhase;
+  activeMoment: ActiveSpecialMoment | null;
+  reflexFeedback: ReflexFeedbackPopup | null;
+  runStats: ReflexRunStats;
 }

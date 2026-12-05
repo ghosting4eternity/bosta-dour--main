@@ -32,6 +32,7 @@ import { MAPS } from './maps';
 import { MemoryProgressAdapter, PLATINUM_DISTANCE_THRESHOLD_M } from './persistence';
 import { computeDepthVisibility, PLAYER_CAM_OFFSET_X } from './perspective';
 import { getRoadZoneLayoutAt, resolveSlotArrangementRole } from './placement';
+import { isSpanCrossingIntersectionBuildingGap } from './roadNetwork';
 import { getAllConfiguredShopNames } from './shops';
 import {
   fitSignboardFontSize,
@@ -327,43 +328,86 @@ test('buildings never fade or receive distance fog and stay continuously populat
       const sideBuildings = buildings
         .filter((b) => b.side === side)
         .sort((a, b) => a.groundX - b.groundX);
-      assert.ok(sideBuildings.length >= 16, `Side ${side} must have continuous buildings`);
-      const prevGx = sideBuildings[0].groundX - 2.5;
-      const prevSlot = Math.floor(prevGx / 2.5);
-      const prevEnv = sampleEnvironmentAt('dhaka', Math.max(0, prevGx));
-      const prevIsGhat =
-        side === 1 &&
-        prevGx >= 0 &&
-        resolveSlotArrangementRole(
-          'dhaka',
-          prevSlot,
-          side,
-          prevEnv.biome,
-          prevEnv.district.archTheme,
-          false
-        ) === 'waterfront_ghat';
+      assert.ok(sideBuildings.length >= 12, `Side ${side} must have continuous buildings`);
+      let headValid = sideBuildings[0].groundX <= cameraX + 0.35;
+      if (!headValid) {
+        headValid = true;
+        for (
+          let checkGx = sideBuildings[0].groundX - 2.5;
+          checkGx >= Math.max(0, cameraX - 0.1);
+          checkGx -= 2.5
+        ) {
+          const checkSlot = Math.floor(checkGx / 2.5);
+          const checkEnv = sampleEnvironmentAt('dhaka', Math.max(0, checkGx));
+          const isGhat =
+            side === 1 &&
+            resolveSlotArrangementRole(
+              'dhaka',
+              checkSlot,
+              side,
+              checkEnv.biome,
+              checkEnv.district.archTheme,
+              false
+            ) === 'waterfront_ghat';
+          const isInter = isSpanCrossingIntersectionBuildingGap(
+            'dhaka',
+            checkGx,
+            checkGx + 2.4,
+            side
+          );
+          if (!isGhat && !isInter) {
+            headValid = false;
+            break;
+          }
+        }
+      }
       assert.ok(
-        sideBuildings[0].groundX <= cameraX + (prevIsGhat ? 2.85 : 0.35),
-        'Oldest building starts at or behind camera near plane (or immediately after an open waterfront_ghat slip) so no building pops off while visible'
+        headValid,
+        'Oldest building starts at or behind camera near plane (or immediately after an open waterfront_ghat or intersection arm) so no building pops off while visible'
       );
-      assert.ok(
-        sideBuildings[sideBuildings.length - 1].groundX >= engine.playerX + 38,
-        'Buildings spawn continuously far ahead of player'
-      );
+      const tailX = sideBuildings[sideBuildings.length - 1].groundX;
+      let tailValid = tailX >= engine.playerX + 38;
+      if (!tailValid) {
+        tailValid = true;
+        for (let checkGx = tailX + 2.5; checkGx <= engine.playerX + 38.1; checkGx += 2.5) {
+          const checkSlot = Math.floor(checkGx / 2.5);
+          const checkEnv = sampleEnvironmentAt('dhaka', Math.max(0, checkGx));
+          const isGhat =
+            side === 1 &&
+            resolveSlotArrangementRole(
+              'dhaka',
+              checkSlot,
+              side,
+              checkEnv.biome,
+              checkEnv.district.archTheme,
+              false
+            ) === 'waterfront_ghat';
+          const isInter = isSpanCrossingIntersectionBuildingGap(
+            'dhaka',
+            checkGx,
+            checkGx + 2.4,
+            side
+          );
+          if (!isGhat && !isInter) {
+            tailValid = false;
+            break;
+          }
+        }
+      }
+      assert.ok(tailValid, 'Buildings spawn continuously far ahead of player');
       for (let i = 1; i < sideBuildings.length; i++) {
         const diff = sideBuildings[i].groundX - sideBuildings[i - 1].groundX;
-        if (side === -1) {
-          assert.equal(
-            diff,
-            2.5,
-            'Landward side buildings must maintain continuous 2.5-tile spacing with zero empty gaps'
-          );
-        } else {
-          const skippedGx = sideBuildings[i - 1].groundX + 2.5;
+        if (diff === 2.5) continue;
+        let allSkippedAllowed = diff > 2.5 && diff % 2.5 === 0;
+        for (
+          let skippedGx = sideBuildings[i - 1].groundX + 2.5;
+          skippedGx < sideBuildings[i].groundX - 0.1;
+          skippedGx += 2.5
+        ) {
           const skippedSlot = Math.floor(skippedGx / 2.5);
           const skippedEnv = sampleEnvironmentAt('dhaka', Math.max(0, skippedGx));
           const isGhatOpening =
-            diff === 5.0 &&
+            side === 1 &&
             resolveSlotArrangementRole(
               'dhaka',
               skippedSlot,
@@ -372,11 +416,21 @@ test('buildings never fade or receive distance fog and stay continuously populat
               skippedEnv.district.archTheme,
               false
             ) === 'waterfront_ghat';
-          assert.ok(
-            diff === 2.5 || isGhatOpening,
-            `Buildings must maintain 2.5-tile spacing except at open waterfront_ghat slips (got ${diff})`
+          const isIntersectionOpening = isSpanCrossingIntersectionBuildingGap(
+            'dhaka',
+            skippedGx,
+            skippedGx + 2.4,
+            side
           );
+          if (!isGhatOpening && !isIntersectionOpening) {
+            allSkippedAllowed = false;
+            break;
+          }
         }
+        assert.ok(
+          allSkippedAllowed,
+          `Buildings on side ${side} must maintain 2.5-tile spacing except at open waterfront_ghat slips or intersection side-street arms (got diff=${diff} after x=${sideBuildings[i - 1].groundX})`
+        );
       }
     }
   }
@@ -1086,5 +1140,400 @@ test('simultaneous lane switch with high jump or fast fall executes cleanly and 
     engine.step(0.05);
     assert.ok(engine.playerX > xBeforePause);
   }
+});
+
+test('Sylhet and Chattogram expose distinct LGED road surfaces, Haor embankment, culverts, and urban infrastructure flags', () => {
+  // Sylhet LGED surfaces & Haor embankment
+  assert.equal(sampleEnvironmentAt('sylhet', 10).roadSurface, 'hbb_brick');
+  assert.equal(sampleEnvironmentAt('sylhet', 32).roadSurface, 'bamboo_bridge');
+  assert.equal(sampleEnvironmentAt('sylhet', 120).roadSurface, 'bfs_brick');
+  assert.equal(sampleEnvironmentAt('sylhet', 160).roadSurface, 'concrete');
+  assert.equal(sampleEnvironmentAt('sylhet', 195).roadSurface, 'mud_road');
+  assert.equal(sampleEnvironmentAt('sylhet', 242).roadSurface, 'haor_embankment');
+  assert.equal(sampleEnvironmentAt('sylhet', 265).roadSurface, 'hbb_brick');
+  assert.equal(sampleEnvironmentAt('sylhet', 288).roadSurface, 'wet_mud');
+
+  // Chhara culvert marker on Sylhet approach road
+  assert.equal(sampleEnvironmentAt('sylhet', 93).isChharaCulvert, true);
+
+  // Chattogram Port concrete apron & Agrabad arterial divider / drains
+  assert.equal(sampleEnvironmentAt('chattogram', 70).roadSurface, 'concrete');
+  assert.equal(sampleEnvironmentAt('chattogram', 120).hasCenterDivider, true);
+  assert.equal(sampleEnvironmentAt('dhaka', 120).hasCenterDivider, true);
+  assert.equal(sampleEnvironmentAt('dhaka', 127.5).hasCenterDivider, false);
+  assert.equal(sampleEnvironmentAt('dhaka', 75).hasOpenDrain, true);
+  assert.equal(sampleEnvironmentAt('chattogram', 122).hasOpenDrain, true);
+  assert.equal(sampleEnvironmentAt('chattogram', 122).hasWaterlogging, true);
+
+  // Haor embankment zone layout provides water on both flanks and moored BOAT props
+  const haorLayout = getRoadZoneLayoutAt('sylhet', 242);
+  assert.equal(haorLayout.profile, 'haor_embankment');
+  const sylEngine = new BostaEngine({}, new MemoryProgressAdapter());
+  sylEngine.startNewRun('sylhet');
+  sylEngine.invulnTimer = 30;
+  sylEngine.playerX = 240;
+  sylEngine.step(0.05);
+  const haorBoats = sylEngine.props.filter(
+    (p) => p.kind === 'BOAT' && p.groundX >= 236 && p.groundX <= 252
+  );
+  assert.ok(haorBoats.length > 0, 'Haor embankment must spawn moored wooden boats');
+
+  // EASY_BIKE and LEGUNA spawn on urban/rural-adjacent motor corridors without violating bamboo bridge restrictions
+  const observedKinds = new Set<string>();
+  for (const mapId of ['dhaka', 'chattogram', 'sylhet'] as const) {
+    const engine = new BostaEngine({}, new MemoryProgressAdapter());
+    engine.startNewRun(mapId);
+    engine.invulnTimer = 60;
+    for (let x = 25; x <= engine.currentMap.cycleLengthTiles; x += 22) {
+      engine.playerX = x;
+      engine.step(0.05);
+      for (const obs of engine.obstacles) {
+        observedKinds.add(obs.kind);
+      }
+    }
+  }
+  assert.ok(observedKinds.has('EASY_BIKE'), 'EASY_BIKE must appear in regional traffic');
+  assert.ok(observedKinds.has('LEGUNA'), 'LEGUNA must appear in urban traffic');
+});
+
+test('Reflex Mode keeps a straight corridor with zero turns or branch prompts across all three cities', () => {
+  for (const mapId of MAP_IDS) {
+    const engine = new BostaEngine({}, new MemoryProgressAdapter());
+    engine.startNewRun(mapId);
+    engine.invulnTimer = 120;
+
+    for (let i = 0; i < 160; i++) {
+      engine.step(0.05);
+      const snap = engine.getSnapshot();
+      assert.equal(snap.branchPrompt, null);
+      assert.equal(snap.activeBranch, null);
+      assert.equal(snap.isTurning, false);
+      assert.equal(snap.playerHeadingDeg, 0);
+      assert.equal(engine.playerHeadingRad, 0);
+    }
+  }
+});
+
+test('3-lane controls snap cleanly between [-1, 0, 1] and never change lane on jump or fast-fall', () => {
+  const engine = new BostaEngine({}, new MemoryProgressAdapter());
+  engine.startNewRun('dhaka');
+  engine.invulnTimer = 30;
+  engine.obstacles = [];
+
+  assert.equal(engine.lane, 0);
+  engine.requestLaneSwitch(-1);
+  assert.equal(engine.lane, -1);
+  engine.requestLaneSwitch(-1);
+  assert.equal(engine.lane, -1, 'Left lane clamps at -1');
+
+  for (let i = 0; i < 20; i++) engine.step(0.02);
+  assert.ok(Math.abs(engine.lanePos + 1) < 0.05, 'lanePos converges cleanly to lane -1');
+
+  // Jump never alters lane
+  engine.z = 8;
+  engine.vz = 140;
+  engine.requestHighHop();
+  assert.ok(engine.vz > 500);
+  assert.equal(engine.lane, -1);
+
+  // Right switches twice reach +1
+  engine.requestLaneSwitch(1);
+  assert.equal(engine.lane, 0);
+  engine.requestLaneSwitch(1);
+  assert.equal(engine.lane, 1);
+  engine.requestLaneSwitch(1);
+  assert.equal(engine.lane, 1, 'Right lane clamps at +1');
+});
+
+test('overhead barriers pass normal ground auto-hops underneath, hit high jumpers, and clear when fast-falling', () => {
+  // 1. Normal auto-hop passes safely underneath OVERHEAD_BARRIER (minHeight = 62)
+  const lowEngine = new BostaEngine({}, new MemoryProgressAdapter());
+  lowEngine.startNewRun('dhaka');
+  lowEngine.invulnTimer = 0;
+  lowEngine.obstacles = [
+    {
+      id: 9801,
+      kind: 'OVERHEAD_BARRIER',
+      groundX: 6.0,
+      lane: 0,
+      lanePos: 0,
+      footprintX: 0.95,
+      height: 165,
+      minHeight: 62,
+      counterAction: 'fast_fall',
+      caption: 'Overhead bar',
+      hit: false,
+      vx: 0,
+    },
+  ];
+  lowEngine.playerX = 6.0;
+  lowEngine.z = 42;
+  lowEngine.vz = 60;
+  lowEngine.step(0.016);
+  assert.equal(lowEngine.playerState, 'HOP', 'Auto-hop under minHeight 62 passes safely');
+
+  // 2. High jump mid-air collides with OVERHEAD_BARRIER
+  const highEngine = new BostaEngine({}, new MemoryProgressAdapter());
+  highEngine.startNewRun('dhaka');
+  highEngine.invulnTimer = 0;
+  highEngine.obstacles = [
+    {
+      id: 9802,
+      kind: 'CONSTRUCTION_GANTRY',
+      groundX: 6.0,
+      lane: 0,
+      lanePos: 0,
+      footprintX: 1.05,
+      height: 168,
+      minHeight: 62,
+      counterAction: 'fast_fall',
+      caption: 'Construction gantry',
+      hit: false,
+      vx: 0,
+    },
+  ];
+  highEngine.playerX = 6.0;
+  highEngine.z = 92;
+  highEngine.vz = 40;
+  highEngine.step(0.016);
+  assert.equal(highEngine.playerState, 'DEAD', 'Airborne jumper at z=92 strikes overhead gantry');
+
+  // 3. Fast-fall drops player quickly below minHeight 62
+  const fallEngine = new BostaEngine({}, new MemoryProgressAdapter());
+  fallEngine.startNewRun('dhaka');
+  fallEngine.z = 92;
+  fallEngine.vz = 120;
+  fallEngine.requestFastFall();
+  for (let i = 0; i < 6; i++) {
+    fallEngine.obstacles = [];
+    fallEngine.step(0.016);
+  }
+  assert.ok(fallEngine.z < 62, `Fast fall drops rapidly below overhead threshold (got z=${fallEngine.z.toFixed(1)})`);
+});
+
+test('Reflex Mode tracks combos, near misses, reaction times, adaptive difficulty, and resets combo on hit', () => {
+  let dodgeEvents = 0;
+  let fastFallEvents = 0;
+  const engine = new BostaEngine(
+    {
+      onDodge: () => {
+        dodgeEvents++;
+      },
+      onFastFall: () => {
+        fastFallEvents++;
+      },
+    },
+    new MemoryProgressAdapter()
+  );
+  engine.startNewRun('dhaka');
+  engine.invulnTimer = 0;
+  engine.obstacles = [
+    {
+      id: 9901,
+      kind: 'CAR',
+      groundX: 4.5,
+      lane: 0,
+      lanePos: 0,
+      footprintX: 1.1,
+      height: 82,
+      counterAction: 'dodge',
+      caption: 'Car',
+      hit: false,
+      vx: 0,
+      enteredThreatAtSec: 0.05,
+    },
+    {
+      id: 9902,
+      kind: 'MANHOLE',
+      groundX: 11.0,
+      lane: 1,
+      lanePos: 1,
+      footprintX: 0.65,
+      height: 22,
+      counterAction: 'jump',
+      caption: 'Manhole',
+      hit: false,
+      vx: 0,
+      enteredThreatAtSec: 0.3,
+    },
+  ];
+
+  // React to CAR by switching right, then pass it
+  engine.simTimeSec = 0.25;
+  engine.requestLaneSwitch(1);
+  engine.playerX = 6.2;
+  engine.lanePos = 1;
+  engine.step(0.016);
+  assert.ok(engine.combo >= 1);
+  assert.ok(dodgeEvents >= 1);
+  assert.ok(engine.getRunStats().obstaclesAvoided >= 1);
+  assert.ok(engine.getAvgReactionMs() > 0);
+
+  // Fast-fall audio callback fires when airborne
+  engine.z = 70;
+  engine.requestFastFall();
+  assert.equal(fastFallEvents, 1);
+
+  // Adaptive difficulty progresses from beginner to intermediate/advanced/expert with distance
+  engine.playerX = 240;
+  engine.step(0.016);
+  assert.notEqual(engine.difficultyPhase, 'beginner');
+
+  // Hitting a speed breaker resets combo cleanly
+  engine.obstacles = [
+    {
+      id: 9903,
+      kind: 'SPEED_BREAKER',
+      groundX: engine.playerX + 0.05,
+      lane: 1,
+      lanePos: 1,
+      footprintX: 0.65,
+      height: 18,
+      counterAction: 'jump',
+      caption: 'Speed Breaker',
+      hit: false,
+      vx: 0,
+    },
+  ];
+  engine.z = 2;
+  engine.step(0.016);
+  assert.equal(engine.combo, 0, 'Collision must reset active combo');
+  assert.equal(engine.scoreMultiplier, 1);
+});
+
+test('Reflex Rush controls allow instant jump anytime during low auto-hop, block double air-jumps, fast-fall at z>1, and converge smoothly at 30/60 FPS', () => {
+  let bellCount = 0;
+  let cngCount = 0;
+  let motoCount = 0;
+  let brakeCount = 0;
+  let hopHighCount = 0;
+  let fastFallCount = 0;
+
+  const engine = new BostaEngine(
+    {
+      onHop: (isHigh) => {
+        if (isHigh) hopHighCount++;
+      },
+      onFastFall: () => fastFallCount++,
+      onRickshawBell: () => bellCount++,
+      onCngSputter: () => cngCount++,
+      onMotoRev: () => motoCount++,
+      onBusAirBrake: () => brakeCount++,
+    },
+    new MemoryProgressAdapter()
+  );
+  engine.startNewRun('dhaka');
+  engine.invulnTimer = 60;
+  engine.obstacles = [];
+
+  // 1. Mid-auto-hop ascending triggers immediate high jump boost without waiting for touchdown
+  engine.step(0.05);
+  assert.ok(engine.z > 5 && engine.z < 58, 'Player should be mid-auto-hop after first step');
+  engine.requestHighHop();
+  assert.equal(engine.vz, HIGH_HOP_VZ, 'Jump during low auto-hop must boost immediately with 0-frame delay');
+  assert.equal(hopHighCount, 1);
+
+  // 2. Calling requestHighHop again while already mid-high-jump buffers instead of infinite double-jumping
+  engine.z = 72;
+  engine.vz = 80;
+  engine.requestHighHop();
+  assert.equal(engine.vz, 80, 'Already-high-jumping player must not air-jump infinitely');
+  assert.equal(hopHighCount, 1);
+
+  // 3. Fast-fall activates immediately at any z > 1
+  engine.z = 4;
+  engine.vz = 120;
+  engine.requestFastFall();
+  assert.ok(engine.vz < 0, 'Fast-fall must force immediate downward velocity whenever z > 1');
+  assert.equal(fastFallCount, 1);
+
+  // 4. Crisp 3-lane convergence at both 60 FPS (3 frames) and 30 FPS (2 frames)
+  const e60 = new BostaEngine({}, new MemoryProgressAdapter());
+  e60.startNewRun('dhaka');
+  e60.obstacles = [];
+  e60.requestLaneSwitch(1);
+  for (let i = 0; i < 6; i++) {
+    e60.obstacles = [];
+    e60.step(1 / 60);
+  }
+  assert.ok(e60.lanePos > 0.9, `60fps lane switch should reach target fast (got ${e60.lanePos.toFixed(3)})`);
+
+  const e30 = new BostaEngine({}, new MemoryProgressAdapter());
+  e30.startNewRun('dhaka');
+  e30.obstacles = [];
+  e30.requestLaneSwitch(1);
+  for (let i = 0; i < 3; i++) {
+    e30.obstacles = [];
+    e30.step(1 / 30);
+  }
+  assert.ok(e30.lanePos > 0.9, `30fps lane switch should reach target fast (got ${e30.lanePos.toFixed(3)})`);
+
+  // 5. Threat entry triggers vehicle-specific spatial sound callbacks
+  engine.obstacles = [
+    {
+      id: 9951,
+      kind: 'RICKSHAW_TRAFFIC',
+      groundX: engine.playerX + 10,
+      lane: -1,
+      lanePos: -1,
+      footprintX: 0.92,
+      height: 88,
+      caption: 'Rickshaw',
+      hit: false,
+      vx: -0.7,
+    },
+    {
+      id: 9952,
+      kind: 'CNG_TRAFFIC',
+      groundX: engine.playerX + 11,
+      lane: 0,
+      lanePos: 0,
+      footprintX: 0.92,
+      height: 88,
+      caption: 'CNG',
+      hit: false,
+      vx: -1.6,
+    },
+    {
+      id: 9953,
+      kind: 'MOTORCYCLE',
+      groundX: engine.playerX + 12,
+      lane: 1,
+      lanePos: 1,
+      footprintX: 0.72,
+      height: 62,
+      caption: 'Moto',
+      hit: false,
+      vx: -2.0,
+    },
+    {
+      id: 9954,
+      kind: 'BUS',
+      groundX: engine.playerX + 11.5,
+      lane: 0,
+      lanePos: 0,
+      footprintX: 1.5,
+      height: 145,
+      caption: 'Bus',
+      hit: false,
+      vx: 0,
+      braking: true,
+      traffic: {
+        desiredSpeed: 2.35,
+        maxAccel: 1.1,
+        comfortableDecel: 1.9,
+        minGap: 1.15,
+        timeHeadway: 1.05,
+        canWeave: false,
+        targetLane: 0,
+        busDwellRemaining: 1.5,
+      },
+    },
+  ];
+  engine.step(0.016);
+  assert.ok(bellCount >= 1, 'Entering rickshaw threat distance should fire onRickshawBell');
+  assert.ok(cngCount >= 1, 'Entering CNG threat distance should fire onCngSputter');
+  assert.ok(motoCount >= 1, 'Entering motorcycle threat distance should fire onMotoRev');
+  assert.ok(brakeCount >= 1, 'Braking bus within threat distance should fire onBusAirBrake');
 });
 

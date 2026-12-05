@@ -1,9 +1,15 @@
 import { PALETTE } from './palette';
 import { mixHexColor, smoothstep } from './perspective';
+import {
+  getIntersectionAt,
+  resolveRoadTypology,
+  type IntersectionDef,
+} from './roadNetwork';
 import type {
   DistrictSegmentDef,
   MapId,
   RoadSurfaceStyle,
+  RoadTypologyId,
   RouteBiome,
 } from './types';
 
@@ -22,8 +28,14 @@ export interface SampledEnvironment {
   roadScale: number;
   biome: RouteBiome;
   roadSurface: RoadSurfaceStyle;
+  typology: RoadTypologyId;
+  intersection: IntersectionDef | null;
   rainIntensity: number;
   isRural: boolean;
+  hasCenterDivider: boolean;
+  hasOpenDrain: boolean;
+  isChharaCulvert: boolean;
+  hasWaterlogging: boolean;
 }
 
 export interface RouteBiomeSample {
@@ -305,8 +317,8 @@ export const CHATTOGRAM_DISTRICTS: DistrictSegmentDef[] = [
     id: 'ctg_agrabad',
     name: 'Agrabad',
     nameBn: 'আগ্রাবাদ',
-    subtitle: 'Gently sloping streets & corner shops on the way home',
-    subtitleBn: 'হালকা ঢালু রাস্তা আর বাড়ি ফেরার পথের পরিচিত দোকান',
+    subtitle: 'Gently sloping streets, Tigerpass hill-cut & corner shops on the way home',
+    subtitleBn: 'আগ্রাবাদ ও টাইগারপাসের পাহাড়-কাটা ঢালু সড়ক আর পরিচিত দোকান',
     startX: 100,
     endX: 150,
     skyTop: '#AEDAF0',
@@ -322,15 +334,15 @@ export const CHATTOGRAM_DISTRICTS: DistrictSegmentDef[] = [
     roadScale: 1.06,
     trafficDensity: 1.2,
     archTheme: 'commercial',
-    signsBn: ['আগ্রাবাদ বাণিজ্যিক', 'বাদামতলী', 'শেখ মুজিব রোড'],
+    signsBn: ['আগ্রাবাদ বাণিজ্যিক', 'টাইগারপাস মোড়', 'শেখ মুজিব রোড'],
     treeWeights: ['COCONUT_TREE', 'PALM_TREE', 'MANGO_TREE'],
   },
   {
     id: 'ctg_new_market',
     name: 'New Market',
     nameBn: 'নিউ মার্কেট',
-    subtitle: 'Local markets, crowded corners & after-school stops',
-    subtitleBn: 'স্থানীয় বাজার, চেনা দোকানদার আর স্কুল ফেরত থামা',
+    subtitle: 'Tigerpass descent, crowded markets & after-school stops',
+    subtitleBn: 'টাইগারপাস নামার পথ, স্থানীয় বাজার ও চেনা দোকানদার',
     startX: 150,
     endX: 200,
     skyTop: '#B4DCF0',
@@ -346,7 +358,7 @@ export const CHATTOGRAM_DISTRICTS: DistrictSegmentDef[] = [
     roadScale: 0.99,
     trafficDensity: 1.15,
     archTheme: 'bazaar',
-    signsBn: ['চট্টগ্রাম নিউ মার্কেট', 'রেয়াজউদ্দিন বাজার', 'আন্দরকিল্লা'],
+    signsBn: ['চট্টগ্রাম নিউ মার্কেট', 'টাইগারপাস · আন্দরকিল্লা', 'রেয়াজউদ্দিন বাজার'],
     treeWeights: ['BANYAN_TREE', 'MANGO_TREE', 'COCONUT_TREE'],
   },
   {
@@ -559,7 +571,7 @@ export function sampleRouteBiomeAt(mapId: MapId, groundX: number): RouteBiomeSam
 
   if (mapId === 'sylhet') {
     if (x < 24) {
-      return { biome: 'village_lane', roadSurface: 'brick_lane', rainIntensity: 0, isRural: true };
+      return { biome: 'village_lane', roadSurface: 'hbb_brick', rainIntensity: 0, isRural: true };
     }
     if (x < 46) {
       return { biome: 'canal_crossing', roadSurface: 'bamboo_bridge', rainIntensity: 0, isRural: true };
@@ -568,19 +580,22 @@ export function sampleRouteBiomeAt(mapId: MapId, groundX: number): RouteBiomeSam
       return { biome: 'urban_street', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
     }
     if (x < 146) {
-      return { biome: 'village_market', roadSurface: 'brick_lane', rainIntensity: 0, isRural: true };
+      return { biome: 'village_market', roadSurface: 'bfs_brick', rainIntensity: 0, isRural: true };
     }
     if (x < 180) {
-      return { biome: 'school_ground', roadSurface: 'brick_lane', rainIntensity: 0, isRural: true };
+      return { biome: 'school_ground', roadSurface: 'concrete', rainIntensity: 0, isRural: true };
     }
     if (x < 214) {
       return { biome: 'mud_road', roadSurface: 'mud_road', rainIntensity: 0, isRural: true };
     }
-    if (x < 252) {
+    if (x < 234) {
       return { biome: 'paddy_field', roadSurface: 'mud_road', rainIntensity: 0, isRural: true };
     }
+    if (x < 256) {
+      return { biome: 'paddy_field', roadSurface: 'haor_embankment', rainIntensity: 0, isRural: true };
+    }
     if (x < 276) {
-      return { biome: 'tea_valley', roadSurface: 'brick_lane', rainIntensity: 0, isRural: true };
+      return { biome: 'tea_valley', roadSurface: 'hbb_brick', rainIntensity: 0, isRural: true };
     }
     return {
       biome: 'rainy_village',
@@ -593,6 +608,9 @@ export function sampleRouteBiomeAt(mapId: MapId, groundX: number): RouteBiomeSam
   if (mapId === 'chattogram') {
     if (x < 50) {
       return { biome: 'waterfront', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
+    }
+    if (x >= 55 && x < 92) {
+      return { biome: 'sloping_city', roadSurface: 'concrete', rainIntensity: 0, isRural: false };
     }
     if (x < 150) {
       return { biome: 'sloping_city', roadSurface: 'asphalt', rainIntensity: 0, isRural: false };
@@ -670,6 +688,55 @@ export function sampleEnvironmentAt(mapId: MapId, groundX: number): SampledEnvir
     terrainColor = mixHexColor(terrainColor, '#7E9E69', rainMix * 0.45);
   }
 
+  const typology = resolveRoadTypology(
+    mapId,
+    curr.id,
+    route.biome,
+    route.roadSurface,
+    route.isRural
+  );
+  const intersection = getIntersectionAt(mapId, wrappedX);
+
+  const hasCenterDivider =
+    !intersection &&
+    ((mapId === 'dhaka' &&
+      (curr.id === 'dhaka_motijheel' ||
+        curr.id === 'dhaka_dhanmondi' ||
+        curr.id === 'dhaka_uttara' ||
+        curr.id === 'dhaka_mirpur')) ||
+      (mapId === 'chattogram' && (curr.id === 'ctg_agrabad' || curr.id === 'ctg_port')));
+
+  const hasOpenDrain =
+    !route.isRural &&
+    route.roadSurface !== 'bamboo_bridge' &&
+    route.roadSurface !== 'haor_embankment' &&
+    (curr.id === 'dhaka_old_dhaka' ||
+      curr.id === 'dhaka_sadarghat' ||
+      curr.id === 'dhaka_motijheel' ||
+      curr.id === 'dhaka_farmgate' ||
+      curr.id === 'dhaka_mirpur' ||
+      curr.id === 'ctg_port' ||
+      curr.id === 'ctg_agrabad' ||
+      curr.id === 'ctg_new_market' ||
+      curr.id === 'syl_keane_clock');
+
+  const isChharaCulvert =
+    mapId === 'sylhet' &&
+    ((wrappedX >= 92 && wrappedX < 96) ||
+      (wrappedX >= 146 && wrappedX < 150) ||
+      (wrappedX >= 182 && wrappedX < 186));
+
+  const hasWaterlogging =
+    !intersection &&
+    ((mapId === 'chattogram' &&
+      (curr.id === 'ctg_agrabad' || curr.id === 'ctg_new_market') &&
+      Math.floor(wrappedX) % 14 >= 9 &&
+      Math.floor(wrappedX) % 14 <= 11) ||
+      (mapId === 'dhaka' &&
+        (curr.id === 'dhaka_old_dhaka' || curr.id === 'dhaka_sadarghat') &&
+        Math.floor(wrappedX) % 19 >= 13 &&
+        Math.floor(wrappedX) % 19 <= 14));
+
   return {
     district: curr,
     skyTop,
@@ -685,8 +752,14 @@ export function sampleEnvironmentAt(mapId: MapId, groundX: number): SampledEnvir
     roadScale,
     biome: route.biome,
     roadSurface: route.roadSurface,
+    typology,
+    intersection,
     rainIntensity: route.rainIntensity,
     isRural: route.isRural,
+    hasCenterDivider,
+    hasOpenDrain,
+    isChharaCulvert,
+    hasWaterlogging,
   };
 }
 

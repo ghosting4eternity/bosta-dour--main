@@ -1,4 +1,5 @@
 import { POWERUP_DURATION_SEC } from '../game/engine';
+import { DIFFICULTY_PHASE_LABELS } from '../game/events';
 import type { Language } from '../game/i18n';
 import { getChildhoodStory } from '../game/stories';
 import type { HudSnapshot } from '../game/types';
@@ -13,7 +14,8 @@ interface GameHudProps {
   activeControlKey: ControlAction | null;
   onToggleMute: () => void;
   onPause: () => void;
-  onControlAction: (action: ControlAction) => void;
+  onLaneSwitch: (dir: -1 | 1) => void;
+  onControlAction: (action: 'jump' | 'fall') => void;
 }
 
 export function GameHud({
@@ -24,10 +26,12 @@ export function GameHud({
   activeControlKey,
   onToggleMute,
   onPause,
+  onLaneSwitch,
   onControlAction,
 }: GameHudProps) {
   const isEn = lang === 'en';
   const story = getChildhoodStory(hud.mapId);
+  const phaseLabel = DIFFICULTY_PHASE_LABELS[hud.difficultyPhase];
   const balancePct = Math.min(100, Math.max(0, Math.round(hud.speedMult * 100)));
   const isStumbling = hud.playerState === 'STUMBLE' || balancePct < 99;
   const platinumPct = Math.min(
@@ -35,11 +39,18 @@ export function GameHud({
     (hud.lifetimeDistanceMetres / hud.platinumThresholdMetres) * 100
   );
 
-  const fireControl = (e: React.PointerEvent<HTMLButtonElement>, action: ControlAction) => {
+  const fireControl = (e: React.PointerEvent<HTMLButtonElement>, action: 'jump' | 'fall') => {
     e.stopPropagation();
     e.preventDefault();
     e.currentTarget.blur();
     onControlAction(action);
+  };
+
+  const fireLaneSwitch = (e: React.PointerEvent<HTMLButtonElement>, dir: -1 | 1) => {
+    e.stopPropagation();
+    e.preventDefault();
+    e.currentTarget.blur();
+    onLaneSwitch(dir);
   };
 
   return (
@@ -116,18 +127,37 @@ export function GameHud({
                 </span>
               </div>
               <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px] font-bold text-[#5C5042]">
-                <span>{isEn ? 'Afternoon Path' : 'বিকেলের পথ'}</span>
+                <span className="truncate font-extrabold text-[#A84432]">
+                  {isEn ? phaseLabel.en : phaseLabel.bn}
+                  {hud.combo >= 2 && (
+                    <span className="ml-1.5 text-[#174E3B] font-mono-num">
+                      · {hud.combo}x ({hud.scoreMultiplier.toFixed(1)}x)
+                    </span>
+                  )}
+                </span>
                 {hud.platinumUnlocked ? (
-                  <span className="font-extrabold text-[#174E3B]">
+                  <span className="font-extrabold text-[#174E3B] shrink-0">
                     {isEn ? 'Platinum' : 'প্ল্যাটিনাম'}
                   </span>
                 ) : (
-                  <span className="font-mono-num">
+                  <span className="font-mono-num shrink-0">
                     {isEn ? `Pt ${platinumPct.toFixed(1)}%` : `প্ল্যাটিনাম ${platinumPct.toFixed(1)}%`}
                   </span>
                 )}
               </div>
             </div>
+
+            {hud.combo >= 2 && (
+              <div
+                data-testid="reflex-combo-badge"
+                className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg bg-[#E2B43B] text-[#1E1B18] border-2 border-[#1E1B18] shadow-[0_3px_0_#1E1B18] flex items-center gap-1.5 font-mono-num"
+              >
+                <span className="text-xs sm:text-sm font-extrabold">{hud.combo}x</span>
+                <span className="text-[10px] font-extrabold text-[#174E3B]">
+                  {hud.scoreMultiplier.toFixed(1)}x
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Top-right: Active Powerups + Balance + Mute + Pause */}
@@ -291,6 +321,47 @@ export function GameHud({
             </div>
           )}
 
+          {hud.activeMoment && (
+            <div
+              role="status"
+              data-testid="active-special-moment"
+              className="max-w-sm w-full px-3 py-1.5 rounded-lg bg-[#1E3148] text-[#F5EEDB] border-2 border-[#1E1B18] shadow-[0_3px_0_#1E1B18]"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+                <span className="text-[#E2B43B]">
+                  {isEn ? hud.activeMoment.label : hud.activeMoment.labelBn}
+                </span>
+                <span className="font-mono-num">
+                  {Math.max(1, Math.ceil(hud.activeMoment.remainingSec))}s
+                </span>
+              </div>
+              <div className="mt-1 h-1 w-full rounded-full bg-[#F5EEDB]/20 overflow-hidden">
+                <div
+                  className="h-full bg-[#E2B43B] origin-left"
+                  style={{
+                    transform: `scaleX(${Math.max(0, Math.min(1, hud.activeMoment.remainingSec / hud.activeMoment.totalSec))})`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {hud.reflexFeedback && (
+            <div
+              role="status"
+              data-testid="reflex-feedback-popup"
+              className={`px-3.5 py-1 rounded-lg border-2 border-[#1E1B18] shadow-[0_2px_0_#1E1B18] font-bengali-display text-xs sm:text-sm font-extrabold ${
+                hud.reflexFeedback.kind === 'combo' || hud.reflexFeedback.kind === 'moment'
+                  ? 'bg-[#E2B43B] text-[#1E1B18]'
+                  : hud.reflexFeedback.kind === 'near_miss' || hud.reflexFeedback.kind === 'warning'
+                    ? 'bg-[#A84432] text-[#F5EEDB]'
+                    : 'bg-[#174E3B] text-[#F5EEDB]'
+              }`}
+            >
+              {hud.reflexFeedback.text}
+            </div>
+          )}
+
           {hud.caption && (
             <div
               role="status"
@@ -314,14 +385,14 @@ export function GameHud({
           className="w-full flex items-end justify-between gap-2 sm:gap-4 pb-1 sm:pb-2"
           data-testid="game-controls-pad"
         >
-          {/* Left Side: Lane Switching Arrows */}
+          {/* Left Side: Snappy 1-Lane Switch Buttons */}
           <div className="pointer-events-auto flex items-center gap-2 sm:gap-2.5">
             <button
               type="button"
               tabIndex={-1}
               data-control="left"
-              aria-label={isEn ? 'Move Left Lane (A)' : 'বাম লেনে যান (A)'}
-              onPointerDown={(e) => fireControl(e, 'left')}
+              aria-label={isEn ? 'Move Left Lane (A / ←)' : 'বাম লেনে যান (A / ←)'}
+              onPointerDown={(e) => fireLaneSwitch(e, -1)}
               className={`w-12 h-12 min-[380px]:w-14 min-[380px]:h-14 sm:w-16 sm:h-16 rounded-xl border-2 border-[#1E1B18] flex flex-col items-center justify-center cursor-pointer select-none transition-transform ${
                 activeControlKey === 'left'
                   ? 'bg-[#E2B43B] translate-y-0.5 shadow-[0_1px_0_#1E1B18]'
@@ -340,8 +411,8 @@ export function GameHud({
               type="button"
               tabIndex={-1}
               data-control="right"
-              aria-label={isEn ? 'Move Right Lane (D)' : 'ডান লেনে যান (D)'}
-              onPointerDown={(e) => fireControl(e, 'right')}
+              aria-label={isEn ? 'Move Right Lane (D / →)' : 'ডান লেনে যান (D / →)'}
+              onPointerDown={(e) => fireLaneSwitch(e, 1)}
               className={`w-12 h-12 min-[380px]:w-14 min-[380px]:h-14 sm:w-16 sm:h-16 rounded-xl border-2 border-[#1E1B18] flex flex-col items-center justify-center cursor-pointer select-none transition-transform ${
                 activeControlKey === 'right'
                   ? 'bg-[#E2B43B] translate-y-0.5 shadow-[0_1px_0_#1E1B18]'

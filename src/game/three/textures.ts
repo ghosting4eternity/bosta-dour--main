@@ -9,6 +9,12 @@ export interface ProceduralTextureSet {
   asphaltRoughness: THREE.CanvasTexture;
   brickLaneAlbedo: THREE.CanvasTexture;
   brickLaneBump: THREE.CanvasTexture;
+  hbbBrickAlbedo: THREE.CanvasTexture;
+  hbbBrickBump: THREE.CanvasTexture;
+  bfsBrickAlbedo: THREE.CanvasTexture;
+  bfsBrickBump: THREE.CanvasTexture;
+  concreteRoadAlbedo: THREE.CanvasTexture;
+  concreteRoadBump: THREE.CanvasTexture;
   mudRoadAlbedo: THREE.CanvasTexture;
   mudRoadBump: THREE.CanvasTexture;
   bambooDeckAlbedo: THREE.CanvasTexture;
@@ -17,6 +23,12 @@ export interface ProceduralTextureSet {
   footpathBump: THREE.CanvasTexture;
   brickWallAlbedo: THREE.CanvasTexture;
   brickWallBump: THREE.CanvasTexture;
+  weatheredPlasterAlbedo: THREE.CanvasTexture;
+  weatheredPlasterBump: THREE.CanvasTexture;
+  wroughtIronGrille: THREE.CanvasTexture;
+  bambooFenceAlbedo: THREE.CanvasTexture;
+  bambooFenceBump: THREE.CanvasTexture;
+  drainGrateAlbedo: THREE.CanvasTexture;
   tinRoofAlbedo: THREE.CanvasTexture;
   tinRoofBump: THREE.CanvasTexture;
   waterNormal: THREE.CanvasTexture;
@@ -29,8 +41,12 @@ export interface ProceduralTextureSet {
   truckArtAlbedo: THREE.CanvasTexture;
   teaSignTexture: THREE.CanvasTexture;
   busBoardTexture: THREE.CanvasTexture;
+  crosswalkAlbedo: THREE.CanvasTexture;
+  speedBreakerAlbedo: THREE.CanvasTexture;
+  asphaltPatchAlbedo: THREE.CanvasTexture;
   shopSignCache: Map<string, THREE.CanvasTexture>;
   landmarkPlaqueCache: Map<string, THREE.CanvasTexture>;
+  signBoardCache: Map<string, THREE.CanvasTexture>;
   getShopSignTexture: (shop: ShopIdentity) => THREE.CanvasTexture;
   getLandmarkPlaqueTexture: (
     id: string,
@@ -38,6 +54,11 @@ export interface ProceduralTextureSet {
     nameEn: string,
     accentHex: string,
     yearBuilt?: string
+  ) => THREE.CanvasTexture;
+  getGreenBoardTexture: (
+    bnText: string,
+    enText: string,
+    kind: 'direction' | 'bus_stop'
   ) => THREE.CanvasTexture;
   dispose: () => void;
 }
@@ -136,7 +157,7 @@ export function createProceduralTextures(maxAnisotropy = 8): ProceduralTextureSe
   const asphaltBump = track(finalizeTexture(asphBC, false, aniso, 1, 1));
   const asphaltRoughness = track(finalizeTexture(asphRC, false, aniso, 1, 1));
 
-  // 2. Red Brick Herringbone / Village Brick Lane
+  // 2. Red Brick Herringbone (HBB) + Brick Flat Soling (BFS) + Jointed Concrete Road
   const [brLaneC, brLaneCtx] = makeCanvas(256, 256);
   const [brLaneBC, brLaneBCtx] = makeCanvas(256, 256);
   const randBL = seededNoise(202);
@@ -165,6 +186,95 @@ export function createProceduralTextures(maxAnisotropy = 8): ProceduralTextureSe
   }
   const brickLaneAlbedo = track(finalizeTexture(brLaneC, true, aniso, 3, 2));
   const brickLaneBump = track(finalizeTexture(brLaneBC, false, aniso, 3, 2));
+
+  // 2b. Authentic LGED Herringbone Bond Brick (HBB) — 45 deg interlocking zigzag bricks
+  const [hbbC, hbbCtx] = makeCanvas(256, 256);
+  const [hbbBC, hbbBCtx] = makeCanvas(256, 256);
+  const randHbb = seededNoise(212);
+  hbbCtx.fillStyle = '#755B46';
+  hbbCtx.fillRect(0, 0, 256, 256);
+  hbbBCtx.fillStyle = '#4A4A4A';
+  hbbBCtx.fillRect(0, 0, 256, 256);
+  const step = 32;
+  for (let gy = -4; gy < 12; gy++) {
+    for (let gx = -4; gx < 12; gx++) {
+      const px = gx * step;
+      const py = gy * step;
+      const vertical = (gx + gy) % 2 === 0;
+      const drawBrick = (x: number, y: number, w: number, h: number, angle: number) => {
+        const t = randHbb();
+        const rC = Math.floor(158 + t * 40);
+        const gC = Math.floor(72 + t * 24);
+        const bC = Math.floor(52 + t * 16);
+        hbbCtx.save();
+        hbbCtx.translate(x, y);
+        hbbCtx.rotate(angle);
+        hbbCtx.fillStyle = `rgb(${rC},${gC},${bC})`;
+        hbbCtx.fillRect(-w * 0.5 + 1.5, -h * 0.5 + 1.5, w - 3, h - 3);
+        hbbCtx.restore();
+
+        hbbBCtx.save();
+        hbbBCtx.translate(x, y);
+        hbbBCtx.rotate(angle);
+        const bv = Math.floor(170 + t * 48);
+        hbbBCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+        hbbBCtx.fillRect(-w * 0.5 + 1.5, -h * 0.5 + 1.5, w - 3, h - 3);
+        hbbBCtx.restore();
+      };
+      drawBrick(px + step * 0.5, py + step * 0.5, 42, 20, vertical ? Math.PI * 0.25 : -Math.PI * 0.25);
+    }
+  }
+  const hbbBrickAlbedo = track(finalizeTexture(hbbC, true, aniso, 2, 2));
+  const hbbBrickBump = track(finalizeTexture(hbbBC, false, aniso, 2, 2));
+
+  // 2c. LGED Brick Flat Soling (BFS) — wider flat weathered clay bricks with sandy wheel tracks
+  const [bfsC, bfsCtx] = makeCanvas(256, 256);
+  const [bfsBC, bfsBCtx] = makeCanvas(256, 256);
+  const randBfs = seededNoise(222);
+  bfsCtx.fillStyle = '#8B735B';
+  bfsCtx.fillRect(0, 0, 256, 256);
+  bfsBCtx.fillStyle = '#5A5A5A';
+  bfsBCtx.fillRect(0, 0, 256, 256);
+  for (let r = 0; r < 6; r++) {
+    const off = (r % 2) * 32;
+    for (let c = -1; c < 5; c++) {
+      const t = randBfs();
+      bfsCtx.fillStyle = `rgb(${Math.floor(164 + t * 32)},${Math.floor(86 + t * 24)},${Math.floor(62 + t * 18)})`;
+      bfsCtx.fillRect(c * 64 + off + 3, r * 42.6 + 3, 58, 36.6);
+      bfsBCtx.fillStyle = '#D8D8D8';
+      bfsBCtx.fillRect(c * 64 + off + 3, r * 42.6 + 3, 58, 36.6);
+    }
+  }
+  // Dust tracks along wheel path
+  bfsCtx.fillStyle = 'rgba(154, 134, 108, 0.28)';
+  bfsCtx.fillRect(36, 0, 48, 256);
+  bfsCtx.fillRect(172, 0, 48, 256);
+  const bfsBrickAlbedo = track(finalizeTexture(bfsC, true, aniso, 2, 2));
+  const bfsBrickBump = track(finalizeTexture(bfsBC, false, aniso, 2, 2));
+
+  // 2d. Concrete Road / Submersible Culvert Slab Texture
+  const [conC, conCtx] = makeCanvas(256, 256);
+  const [conBC, conBCtx] = makeCanvas(256, 256);
+  const randCon = seededNoise(232);
+  conCtx.fillStyle = '#A7A39A';
+  conCtx.fillRect(0, 0, 256, 256);
+  conBCtx.fillStyle = '#9A9A9A';
+  conBCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1800; i++) {
+    const x = randCon() * 256;
+    const y = randCon() * 256;
+    const v = Math.floor(148 + (randCon() - 0.5) * 36);
+    conCtx.fillStyle = `rgb(${v + 4},${v + 2},${v - 4})`;
+    conCtx.fillRect(x, y, 2, 2);
+  }
+  conCtx.fillStyle = '#6B6860';
+  conCtx.fillRect(0, 126, 256, 4);
+  conCtx.fillRect(126, 0, 4, 256);
+  conBCtx.fillStyle = '#383838';
+  conBCtx.fillRect(0, 126, 256, 4);
+  conBCtx.fillRect(126, 0, 4, 256);
+  const concreteRoadAlbedo = track(finalizeTexture(conC, true, aniso, 2, 1));
+  const concreteRoadBump = track(finalizeTexture(conBC, false, aniso, 2, 1));
 
   // 3. Rural Packed Mud Road
   const [mudC, mudCtx] = makeCanvas(256, 256);
@@ -259,6 +369,98 @@ export function createProceduralTextures(maxAnisotropy = 8): ProceduralTextureSe
   }
   const brickWallAlbedo = track(finalizeTexture(bwC, true, aniso, 2, 2));
   const brickWallBump = track(finalizeTexture(bwBC, false, aniso, 2, 2));
+
+  // 6b. Weathered Old Dhaka Lime Plaster + Peeling Brick Patches
+  const [wpC, wpCtx] = makeCanvas(256, 256);
+  const [wpBC, wpBCtx] = makeCanvas(256, 256);
+  const randWP = seededNoise(622);
+  wpCtx.fillStyle = '#E5D5BA';
+  wpCtx.fillRect(0, 0, 256, 256);
+  wpBCtx.fillStyle = '#B8B8B8';
+  wpBCtx.fillRect(0, 0, 256, 256);
+  // Subtle dampness gradient near lower wall edge
+  const dampGrad = wpCtx.createLinearGradient(0, 175, 0, 256);
+  dampGrad.addColorStop(0, 'rgba(92, 84, 70, 0)');
+  dampGrad.addColorStop(1, 'rgba(84, 76, 62, 0.34)');
+  wpCtx.fillStyle = dampGrad;
+  wpCtx.fillRect(0, 175, 256, 81);
+  // Subtle plaster mottling
+  for (let i = 0; i < 650; i++) {
+    const x = randWP() * 256;
+    const y = randWP() * 256;
+    const sz = 2 + randWP() * 8;
+    wpCtx.fillStyle = randWP() > 0.5 ? 'rgba(255,250,235,0.18)' : 'rgba(130,115,96,0.16)';
+    wpCtx.fillRect(x, y, sz, sz);
+  }
+  // Exposed clay brick patches where plaster has flaked
+  for (const [px, py, pw, ph] of [[42, 168, 52, 34], [164, 92, 42, 28], [108, 206, 48, 26]]) {
+    wpCtx.fillStyle = '#9D4C3A';
+    wpCtx.fillRect(px, py, pw, ph);
+    wpBCtx.fillStyle = '#686868';
+    wpBCtx.fillRect(px, py, pw, ph);
+    for (let r = 0; r < ph; r += 8) {
+      wpCtx.fillStyle = 'rgba(220,205,180,0.45)';
+      wpCtx.fillRect(px, py + r, pw, 1.5);
+    }
+  }
+  const weatheredPlasterAlbedo = track(finalizeTexture(wpC, true, aniso, 1, 1));
+  const weatheredPlasterBump = track(finalizeTexture(wpBC, false, aniso, 1, 1));
+
+  // 6c. Ornate Wrought-Iron Balcony Grille (Alpha cutout)
+  const [grC, grCtx] = makeCanvas(256, 128);
+  grCtx.clearRect(0, 0, 256, 128);
+  grCtx.strokeStyle = '#1E2024';
+  grCtx.lineWidth = 7;
+  grCtx.strokeRect(4, 6, 248, 116);
+  grCtx.lineWidth = 4;
+  for (let x = 32; x < 256; x += 32) {
+    grCtx.beginPath();
+    grCtx.moveTo(x, 6);
+    grCtx.lineTo(x, 122);
+    grCtx.stroke();
+    grCtx.beginPath();
+    grCtx.arc(x - 16, 64, 11, 0, Math.PI * 2);
+    grCtx.stroke();
+  }
+  grCtx.beginPath();
+  grCtx.moveTo(4, 24);
+  grCtx.lineTo(252, 24);
+  grCtx.moveTo(4, 104);
+  grCtx.lineTo(252, 104);
+  grCtx.stroke();
+  const wroughtIronGrille = track(finalizeTexture(grC, true, aniso, 2, 1));
+
+  // 6d. Woven Bamboo Fence (Bera) Texture
+  const [bfC, bfCtx] = makeCanvas(128, 128);
+  const [bfBC, bfBCtx] = makeCanvas(128, 128);
+  bfCtx.fillStyle = '#8F7043';
+  bfCtx.fillRect(0, 0, 128, 128);
+  bfBCtx.fillStyle = '#606060';
+  bfBCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 16) {
+    for (let x = 0; x < 128; x += 16) {
+      const alt = ((x + y) / 16) % 2 === 0;
+      bfCtx.fillStyle = alt ? '#B59058' : '#9B7B49';
+      bfCtx.fillRect(x + 1, y + 1, 14, 14);
+      bfBCtx.fillStyle = alt ? '#D2D2D2' : '#969696';
+      bfBCtx.fillRect(x + 1, y + 1, 14, 14);
+    }
+  }
+  const bambooFenceAlbedo = track(finalizeTexture(bfC, true, aniso, 2, 1));
+  const bambooFenceBump = track(finalizeTexture(bfBC, false, aniso, 2, 1));
+
+  // 6e. Roadside Concrete Drain Cover Slab with Slotted Openings
+  const [dgC, dgCtx] = makeCanvas(128, 256);
+  dgCtx.fillStyle = '#9C988E';
+  dgCtx.fillRect(0, 0, 128, 256);
+  dgCtx.strokeStyle = '#4B4842';
+  dgCtx.lineWidth = 4;
+  for (let y = 0; y < 256; y += 64) {
+    dgCtx.strokeRect(2, y + 2, 124, 60);
+    dgCtx.fillStyle = '#1E2124';
+    dgCtx.fillRect(28, y + 24, 72, 14);
+  }
+  const drainGrateAlbedo = track(finalizeTexture(dgC, true, aniso, 1, 1));
 
   // 7. Corrugated Tin Sheet (Tin House roofs, shop awnings, rural fences)
   const [tinC, tinCtx] = makeCanvas(128, 128);
@@ -443,6 +645,64 @@ export function createProceduralTextures(maxAnisotropy = 8): ProceduralTextureSe
 
   const shopSignCache = new Map<string, THREE.CanvasTexture>();
   const landmarkPlaqueCache = new Map<string, THREE.CanvasTexture>();
+  const signBoardCache = new Map<string, THREE.CanvasTexture>();
+
+  // 12. Zebra Crosswalk Albedo (high-contrast white stripes parallel to traffic + subtle tire wear)
+  const [cwC, cwCtx] = makeCanvas(512, 128);
+  cwCtx.fillStyle = '#262A32';
+  cwCtx.fillRect(0, 0, 512, 128);
+  for (let x = 22; x < 492; x += 48) {
+    cwCtx.fillStyle = '#F4F4F0';
+    cwCtx.fillRect(x, 12, 26, 104);
+    cwCtx.fillStyle = 'rgba(30, 34, 42, 0.22)';
+    cwCtx.fillRect(x + 4, 34, 6, 62);
+    cwCtx.fillRect(x + 16, 20, 5, 76);
+  }
+  const crosswalkAlbedo = track(finalizeTexture(cwC, true, aniso, 1, 1));
+  crosswalkAlbedo.wrapS = THREE.ClampToEdgeWrapping;
+  crosswalkAlbedo.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 13. Speed Breaker Hazard Chevron Albedo (Bangladeshi yellow & black rumble stripes)
+  const [sbC, sbCtx] = makeCanvas(512, 128);
+  sbCtx.fillStyle = '#18181B';
+  sbCtx.fillRect(0, 0, 512, 128);
+  sbCtx.fillStyle = '#F59E0B';
+  for (let x = 0; x < 512; x += 64) {
+    sbCtx.fillRect(x, 0, 32, 128);
+  }
+  sbCtx.fillStyle = 'rgba(24, 24, 27, 0.25)';
+  sbCtx.fillRect(0, 0, 512, 18);
+  sbCtx.fillRect(0, 110, 512, 18);
+  const speedBreakerAlbedo = track(finalizeTexture(sbC, true, aniso, 1, 1));
+  speedBreakerAlbedo.wrapS = THREE.ClampToEdgeWrapping;
+  speedBreakerAlbedo.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 14. Irregular Fresh Bitumen Asphalt Repair Patch (with feathered transparent skirt)
+  const [apC, apCtx] = makeCanvas(256, 256);
+  apCtx.clearRect(0, 0, 256, 256);
+  const randPatch = seededNoise(919);
+  apCtx.fillStyle = '#1D2027';
+  apCtx.beginPath();
+  for (let a = 0; a < 18; a++) {
+    const ang = (a / 18) * Math.PI * 2;
+    const rad = 74 + (randPatch() - 0.5) * 34;
+    const px = 128 + Math.cos(ang) * rad * 1.1;
+    const py = 128 + Math.sin(ang) * rad * 0.9;
+    if (a === 0) apCtx.moveTo(px, py);
+    else apCtx.lineTo(px, py);
+  }
+  apCtx.closePath();
+  apCtx.fill();
+  for (let i = 0; i < 420; i++) {
+    const gx = 48 + randPatch() * 160;
+    const gy = 54 + randPatch() * 148;
+    const v = Math.floor(24 + randPatch() * 24);
+    apCtx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    apCtx.fillRect(gx, gy, 2, 2);
+  }
+  const asphaltPatchAlbedo = track(finalizeTexture(apC, true, aniso, 1, 1));
+  asphaltPatchAlbedo.wrapS = THREE.ClampToEdgeWrapping;
+  asphaltPatchAlbedo.wrapT = THREE.ClampToEdgeWrapping;
 
   const getShopSignTexture = (shop: ShopIdentity): THREE.CanvasTexture => {
     const cached = shopSignCache.get(shop.shopId);
@@ -496,12 +756,84 @@ export function createProceduralTextures(maxAnisotropy = 8): ProceduralTextureSe
     return tex;
   };
 
+  const getGreenBoardTexture = (
+    bnText: string,
+    enText: string,
+    kind: 'direction' | 'bus_stop'
+  ): THREE.CanvasTexture => {
+    const key = `${kind}_${bnText}_${enText}`;
+    const cached = signBoardCache.get(key);
+    if (cached) return cached;
+
+    const [bc, bctx] = makeCanvas(512, 192);
+    bctx.fillStyle = kind === 'bus_stop' ? '#0F5132' : '#14532D';
+    bctx.fillRect(0, 0, 512, 192);
+    bctx.strokeStyle = '#F8FAFC';
+    bctx.lineWidth = 8;
+    bctx.strokeRect(10, 10, 492, 172);
+
+    if (kind === 'bus_stop') {
+      // Bus icon badge on left
+      bctx.fillStyle = '#F59E0B';
+      bctx.fillRect(24, 34, 72, 124);
+      bctx.fillStyle = '#18181B';
+      bctx.fillRect(34, 48, 52, 42);
+      bctx.fillStyle = '#F8FAFC';
+      bctx.fillRect(36, 126, 16, 16);
+      bctx.fillRect(68, 126, 16, 16);
+
+      bctx.fillStyle = '#FFFFFF';
+      bctx.textAlign = 'left';
+      bctx.textBaseline = 'middle';
+      bctx.font = '800 34px "Noto Sans Bengali", sans-serif';
+      bctx.fillText(bnText || 'বাস স্টপ', 114, 70, 372);
+      bctx.fillStyle = '#FDE047';
+      bctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
+      bctx.fillText(enText || 'BUS STOP', 114, 124, 372);
+    } else {
+      // Direction arrow badge on right
+      bctx.fillStyle = '#FFFFFF';
+      bctx.textAlign = 'left';
+      bctx.textBaseline = 'middle';
+      bctx.font = '800 34px "Noto Sans Bengali", sans-serif';
+      bctx.fillText(bnText || 'সামনে মোড়', 28, 70, 382);
+      bctx.fillStyle = '#DCFCE7';
+      bctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
+      bctx.fillText(enText || 'JUNCTION AHEAD', 28, 124, 382);
+
+      // White chevron arrow pointing forward/up
+      bctx.fillStyle = '#F8FAFC';
+      bctx.beginPath();
+      bctx.moveTo(454, 44);
+      bctx.lineTo(482, 84);
+      bctx.lineTo(466, 84);
+      bctx.lineTo(466, 148);
+      bctx.lineTo(442, 148);
+      bctx.lineTo(442, 84);
+      bctx.lineTo(426, 84);
+      bctx.closePath();
+      bctx.fill();
+    }
+
+    const tex = track(finalizeTexture(bc, true, aniso, 1, 1));
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    signBoardCache.set(key, tex);
+    return tex;
+  };
+
   return {
     asphaltAlbedo,
     asphaltBump,
     asphaltRoughness,
     brickLaneAlbedo,
     brickLaneBump,
+    hbbBrickAlbedo,
+    hbbBrickBump,
+    bfsBrickAlbedo,
+    bfsBrickBump,
+    concreteRoadAlbedo,
+    concreteRoadBump,
     mudRoadAlbedo,
     mudRoadBump,
     bambooDeckAlbedo,
@@ -510,6 +842,12 @@ export function createProceduralTextures(maxAnisotropy = 8): ProceduralTextureSe
     footpathBump,
     brickWallAlbedo,
     brickWallBump,
+    weatheredPlasterAlbedo,
+    weatheredPlasterBump,
+    wroughtIronGrille,
+    bambooFenceAlbedo,
+    bambooFenceBump,
+    drainGrateAlbedo,
     tinRoofAlbedo,
     tinRoofBump,
     waterNormal,
@@ -522,16 +860,22 @@ export function createProceduralTextures(maxAnisotropy = 8): ProceduralTextureSe
     truckArtAlbedo,
     teaSignTexture,
     busBoardTexture,
+    crosswalkAlbedo,
+    speedBreakerAlbedo,
+    asphaltPatchAlbedo,
     shopSignCache,
     landmarkPlaqueCache,
+    signBoardCache,
     getShopSignTexture,
     getLandmarkPlaqueTexture,
+    getGreenBoardTexture,
     dispose: () => {
       for (const tex of disposable) {
         tex.dispose();
       }
       shopSignCache.clear();
       landmarkPlaqueCache.clear();
+      signBoardCache.clear();
     },
   };
 }

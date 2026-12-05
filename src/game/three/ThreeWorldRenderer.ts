@@ -1,15 +1,21 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { BostaEngine } from '../engine';
+import { getIntersectionAt, getSignalStateAt } from '../roadNetwork';
+import {
+  integrateLocalSpine,
+  sampleLocalSpineAt,
+  sampleRoadCurvatureAt,
+  sampleRoadWidthScaleAt,
+} from '../roadSpline';
 import type { MapId } from '../types';
 import { sampleEnvironmentAt } from '../worldSegments';
 import {
   computeDesiredCameraPose,
+  computeFullElevationY,
   computeHillProfileY,
   dampScalar,
-  ENGINE_Z_TO_METERS,
-  engineToThreeWorld,
-  LANE_WORLD_WIDTH,
+  splineToThreeWorld,
   TILE_WORLD_LEN,
   VISIBLE_AHEAD_TILES,
   VISIBLE_BEHIND_TILES,
@@ -26,7 +32,6 @@ import {
   createRegionalBackdropRig,
   createRoadSliceRig,
   resolvePropAnchorGroundX,
-  resolvePropWorldX,
   updateRoadSliceRig,
   type RegionalBackdropRig,
   type RoadSliceRig,
@@ -37,6 +42,7 @@ const MAX_WIRE_LINES = 180;
 const WIRE_SEGMENTS = 7; // 6 segments -> 7 vertices
 const MAX_PARTICLES = 96;
 const MAX_RAIN_DROPS = 240;
+const MAX_HAZE_MOTES = 48;
 
 export function detectSoftwareWebGL(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
   try {
@@ -85,10 +91,16 @@ export class ThreeWorldRenderer {
   private readonly particleMesh: THREE.InstancedMesh;
   private readonly rainMesh: THREE.InstancedMesh;
   private readonly rainSeeds: Array<{ x: number; y: number; z: number; speed: number }> = [];
+  private readonly hazeMesh: THREE.InstancedMesh;
+  private readonly hazeSeeds: Array<{ x: number; y: number; z: number; vx: number; vy: number }> = [];
 
   private readonly _dummy = new THREE.Object3D();
   private readonly _color = new THREE.Color();
   private readonly _pos = { x: 0, y: 0, z: 0 };
+  private readonly _keySunny = new THREE.Color('#FFF1D0');
+  private readonly _keyDusk = new THREE.Color('#FFD1A1');
+  private readonly _keyRain = new THREE.Color('#C4D6E0');
+  private readonly _keyBlend = new THREE.Color();
 
   private camPos = new THREE.Vector3(0, 4.4, 8.2);
   private camLook = new THREE.Vector3(0, 1.6, -15);
@@ -225,6 +237,30 @@ export class ThreeWorldRenderer {
       });
     }
     this.scene.add(this.rainMesh);
+
+    // Pre-allocate pooled ambient dust/exhaust/coastal mist motes (lightweight climate atmosphere)
+    const hazeCap = this.isSoftwareGl ? 18 : MAX_HAZE_MOTES;
+    const hGeo = new THREE.BoxGeometry(0.11, 0.08, 0.11);
+    const hMat = new THREE.MeshBasicMaterial({
+      color: 0xfef3c7,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    this.hazeMesh = new THREE.InstancedMesh(hGeo, hMat, hazeCap);
+    this.hazeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.hazeMesh.frustumCulled = false;
+    this.hazeMesh.visible = false;
+    for (let i = 0; i < hazeCap; i++) {
+      this.hazeSeeds.push({
+        x: (((i * 67) % 100) / 100) * 24 - 12,
+        y: (((i * 31) % 100) / 100) * 3.4 + 0.5,
+        z: -((((i * 53) % 100) / 100) * 36 + 3),
+        vx: ((i % 3) - 1) * 0.45 + 0.2,
+        vy: ((i % 2) === 0 ? 1 : -1) * 0.18,
+      });
+    }
+    this.scene.add(this.hazeMesh);
   }
 
   public resize(width: number, height: number): void {
@@ -276,12 +312,34 @@ export class ThreeWorldRenderer {
 
     const activeX = engine.phase === 'title' ? engine.titleScrollX : engine.playerX;
     const env = sampleEnvironmentAt(mapId, Math.max(0, activeX));
-    const baseTerrainY = computeHillProfileY(mapId, activeX);
+    const baseTile = Math.floor(activeX);
+    const spine = integrateLocalSpine({
+      mapId,
+      activeS: activeX,
+      minS: baseTile - VISIBLE_BEHIND_TILES - 3,
+      maxS: baseTile + VISIBLE_AHEAD_TILES + 3,
+      step: 0.5,
+      baseElevationFn: computeHillProfileY,
+      activeBranch: engine.activeBranch,
+    });
+    const baseTerrainY = computeFullElevationY(mapId, activeX, engine.activeBranch);
+    const activeWScale = sampleRoadWidthScaleAt(
+      mapId,
+      Math.max(0, activeX),
+      env.roadScale,
+      engine.activeBranch
+    );
 
     // 1. Atmosphere, Sky Dome, Fog, Water Ripple & Backdrop
     this.backdrop.skyDomeMat.uniforms.uTopColor.value.set(env.skyTop);
     this.backdrop.skyDomeMat.uniforms.uBottomColor.value.set(env.skyBottom);
     this.fog.color.set(env.fogColor);
+    const isDenseUrbanHaze =
+      env.district.archTheme === 'commercial' ||
+      env.district.archTheme === 'flyover' ||
+      env.district.archTheme === 'old_town';
+    this.fog.near = env.rainIntensity > 0.15 ? 48 : isDenseUrbanHaze ? 55 : 66;
+    this.fog.far = env.rainIntensity > 0.15 ? 155 : isDenseUrbanHaze ? 168 : 192;
     (this.scene.background as THREE.Color).set(env.fogColor);
     this.backdrop.group.position.set(0, baseTerrainY, 0);
 
@@ -290,10 +348,10 @@ export class ThreeWorldRenderer {
       mapId === 'chattogram' &&
       (env.district.archTheme === 'coastal' || env.district.archTheme === 'port');
     this.backdrop.ctgHills.visible =
-      mapId === 'chattogram' &&
-      (env.district.archTheme === 'hills' || env.district.archTheme === 'bazaar');
+      mapId === 'chattogram' && env.district.archTheme === 'hills';
     this.backdrop.sylhetHills.visible =
       mapId === 'sylhet' &&
+      env.roadSurface !== 'haor_embankment' &&
       (env.district.archTheme === 'hills' ||
         env.district.archTheme === 'tea_valley' ||
         env.isRural);
@@ -301,26 +359,53 @@ export class ThreeWorldRenderer {
     this.textures.waterNormal.offset.y = -(elapsedSec * 0.28) % 1;
     this.textures.waterNormal.offset.x = Math.sin(elapsedSec * 0.35) * 0.08;
 
+    // Atmospheric rain / golden-hour dusk lighting modulation (zero per-frame allocations)
+    const isDusk =
+      (mapId === 'dhaka' && env.district.id === 'dhaka_uttara') ||
+      (mapId === 'chattogram' && env.district.id === 'ctg_foys_lake');
+    this._keyBlend.copy(isDusk ? this._keyDusk : this._keySunny);
+    if (env.rainIntensity > 0) {
+      this._keyBlend.lerp(this._keyRain, Math.min(0.85, env.rainIntensity));
+    }
+    this.keyLight.color.copy(this._keyBlend);
+    this.keyLight.intensity =
+      (isDusk ? 2.15 : 2.45) * (1 - Math.min(0.35, env.rainIntensity * 0.35));
+    this.hemiLight.intensity = 0.78 + Math.min(0.18, env.rainIntensity * 0.18);
+
     // Anchor directional shadow box around active player/runner area
     this.keyLight.position.set(22, baseTerrainY + 34, 14);
     this.keyLight.target.position.set(0, baseTerrainY, -16);
     this.keyLight.target.updateMatrixWorld();
 
     // 2. Road Slice Ring Buffer
-    const baseTile = Math.floor(activeX);
     for (let i = 0; i < SLICE_COUNT; i++) {
       const gx = baseTile - VISIBLE_BEHIND_TILES + i;
-      updateRoadSliceRig(this.roadSlices[i], gx, activeX, mapId, this.materials);
+      updateRoadSliceRig(
+        this.roadSlices[i],
+        gx,
+        activeX,
+        mapId,
+        this.materials,
+        spine,
+        engine.activeBranch
+      );
     }
 
     // 3. Player Rig
+    const activeCurvature = sampleRoadCurvatureAt(
+      mapId,
+      Math.max(0, activeX),
+      engine.activeBranch
+    );
     updatePlayerRig(
       this.playerRig,
       engine,
       baseTerrainY,
       elapsedSec,
       this.textures,
-      this.materials
+      this.materials,
+      activeWScale,
+      activeCurvature
     );
 
     // 4. Sync Props (Buildings, Trees, Poles, Rickshaws, Rural Ponds/Paddies, Boats, Pedestrians)
@@ -335,23 +420,50 @@ export class ThreeWorldRenderer {
       let mesh = this.propMeshes.get(prop.id);
       if (!mesh) {
         mesh = buildPropMesh(prop, this.materials, this.textures);
+        mesh.rotation.order = 'YXZ';
         this.propMeshes.set(prop.id, mesh);
         this.scene.add(mesh);
       }
 
       const anchorGX = resolvePropAnchorGroundX(prop);
       const propEnv = sampleEnvironmentAt(mapId, Math.max(0, anchorGX));
-      const wx = resolvePropWorldX(prop, propEnv.roadScale);
-      const baseSurfaceY = computeHillProfileY(mapId, anchorGX);
+      const wScale = sampleRoadWidthScaleAt(
+        mapId,
+        Math.max(0, anchorGX),
+        propEnv.roadScale,
+        engine.activeBranch
+      );
+      const signedLat =
+        prop.side * ((prop.lateralOffset ?? 3.48) + (prop.recessedSetback ?? 0));
+      const heading = splineToThreeWorld(
+        spine,
+        anchorGX,
+        signedLat,
+        0,
+        wScale,
+        this._pos
+      );
+
+      const isCrossingRoad =
+        prop.kind === 'PEDESTRIAN' &&
+        Boolean(prop.pedAnim?.isCrossing) &&
+        Math.abs(prop.lateralOffset ?? 2.7) < 2.05;
       let zoneLiftY = 0;
       if (prop.kind === 'BOAT') {
         zoneLiftY = -0.42 + Math.sin(elapsedSec * 2.2 + prop.id) * 0.06;
+      } else if (isCrossingRoad) {
+        zoneLiftY = 0.02;
       } else if (
         prop.zone === 'footpath' ||
         prop.zone === 'shop_frontage' ||
         prop.zone === 'stall_bay' ||
         prop.kind === 'PEDESTRIAN' ||
         prop.kind === 'FRIENDS_GROUP' ||
+        prop.kind === 'TEA_VENDOR' ||
+        prop.kind === 'STREET_VENDOR' ||
+        prop.kind === 'BUS_STOP' ||
+        prop.kind === 'TRAFFIC_SIGNAL' ||
+        prop.kind === 'DIRECTION_BOARD' ||
         prop.kind === 'SCHOOL_BAGS' ||
         prop.kind === 'TEA_STALL' ||
         prop.kind === 'MARKET_STALL' ||
@@ -361,9 +473,63 @@ export class ThreeWorldRenderer {
       } else if (prop.zone === 'shoulder') {
         zoneLiftY = 0.02;
       }
-      const wy = baseSurfaceY + zoneLiftY;
-      const wz = -(anchorGX - activeX) * TILE_WORLD_LEN;
-      mesh.position.set(wx, wy, wz);
+      mesh.position.set(this._pos.x, this._pos.y + zoneLiftY, this._pos.z);
+      mesh.rotation.y = -heading;
+
+      // Live traffic signal lamp states
+      if (prop.kind === 'TRAFFIC_SIGNAL') {
+        const inter = getIntersectionAt(mapId, prop.groundX, 1.5);
+        const sigColor = inter ? getSignalStateAt(inter, engine.simTimeSec) : 'green';
+        for (let c = 0; c < mesh.children.length; c++) {
+          const ch = mesh.children[c];
+          const role = ch.userData?.signalRole;
+          if (!role || !(ch instanceof THREE.Mesh)) continue;
+          if (role === 'red') {
+            ch.material =
+              sigColor === 'red' ? this.materials.signalRedOn : this.materials.signalLampOff;
+          } else if (role === 'amber') {
+            ch.material =
+              sigColor === 'amber' ? this.materials.signalAmberOn : this.materials.signalLampOff;
+          } else if (role === 'green') {
+            ch.material =
+              sigColor === 'green' ? this.materials.signalGreenOn : this.materials.signalLampOff;
+          }
+        }
+      }
+
+      // Articulated pedestrian limb swing & facing orientation (LOD-culled beyond 40m)
+      if (prop.pedAnim && Math.abs(this._pos.z) <= 40) {
+        const anim = prop.pedAnim;
+        const swingPhase = Math.sin(anim.walkPhase);
+        const isWalking = prop.kind === 'PEDESTRIAN' && (anim.walkSpeed > 0 || anim.isCrossing);
+        if (prop.kind === 'PEDESTRIAN') {
+          if (anim.isCrossing) {
+            const inter = getIntersectionAt(mapId, anim.baseGroundX, 1.2);
+            const sig = inter?.signalized ? getSignalStateAt(inter, engine.simTimeSec) : 'red';
+            const forwardCross = sig === 'red';
+            mesh.rotation.y =
+              -heading +
+              (prop.side === -1 ? 1 : -1) * (forwardCross ? Math.PI * 0.5 : -Math.PI * 0.5);
+          } else {
+            mesh.rotation.y = -heading + (anim.walkDir > 0 ? Math.PI : 0);
+          }
+        }
+
+        const legAmp = isWalking ? 0.48 : 0;
+        const armAmp = isWalking ? 0.36 : 0.08;
+        for (let pIdx = 0; pIdx < mesh.children.length; pIdx++) {
+          const personGroup = mesh.children[pIdx];
+          for (let j = 0; j < personGroup.children.length; j++) {
+            const part = personGroup.children[j];
+            const limb = part.userData?.limb;
+            if (!limb) continue;
+            if (limb === 'legL') part.rotation.x = swingPhase * legAmp;
+            else if (limb === 'legR') part.rotation.x = -swingPhase * legAmp;
+            else if (limb === 'armL') part.rotation.x = -swingPhase * armAmp;
+            else if (limb === 'armR') part.rotation.x = swingPhase * armAmp;
+          }
+        }
+      }
 
       // Gentle breeze sway on kites and trees
       if (prop.kind === 'ROOFTOP_KITE') {
@@ -394,7 +560,20 @@ export class ThreeWorldRenderer {
       if (maxX < minVisX || minX > maxVisX) continue;
 
       const spanEnv = sampleEnvironmentAt(mapId, Math.max(0, span.depthX));
-      const pts = buildWireSpanPoints(span, activeX, mapId, spanEnv.roadScale);
+      const spanScale = sampleRoadWidthScaleAt(
+        mapId,
+        Math.max(0, span.depthX),
+        spanEnv.roadScale,
+        engine.activeBranch
+      );
+      const pts = buildWireSpanPoints(
+        span,
+        activeX,
+        mapId,
+        spanScale,
+        spine,
+        engine.activeBranch
+      );
       const line = this.wireLines[wireCursor++];
       const posAttr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < pts.length; i++) {
@@ -420,11 +599,9 @@ export class ThreeWorldRenderer {
         this.landmarkMeshes.set(gate.checkpointId, mesh);
         this.scene.add(mesh);
       }
-      mesh.position.set(
-        0,
-        computeHillProfileY(mapId, gate.groundX),
-        -(gate.groundX - activeX) * TILE_WORLD_LEN
-      );
+      const gateHeading = splineToThreeWorld(spine, gate.groundX, 0, 0, 1, this._pos);
+      mesh.position.set(this._pos.x, this._pos.y, this._pos.z);
+      mesh.rotation.y = -gateHeading;
     }
     for (const [key, mesh] of this.landmarkMeshes) {
       if (!activeLandmarkIds.has(key)) {
@@ -447,25 +624,53 @@ export class ThreeWorldRenderer {
           this.materials,
           this.textures
         );
+        mesh.rotation.order = 'YXZ';
         this.obstacleMeshes.set(obs.id, mesh);
         this.scene.add(mesh);
       }
       const obsEnv = sampleEnvironmentAt(mapId, Math.max(0, obs.groundX));
-      engineToThreeWorld(
-        obs.groundX,
-        activeX,
-        obs.lane,
-        0,
+      const obsWScale = sampleRoadWidthScaleAt(
         mapId,
+        Math.max(0, obs.groundX),
         obsEnv.roadScale,
+        engine.activeBranch
+      );
+      const obsLat = obs.lanePos ?? obs.lane;
+      const roadHeading = splineToThreeWorld(
+        spine,
+        obs.groundX,
+        obsLat,
+        0,
+        obsWScale,
         this._pos
       );
       mesh.position.set(this._pos.x, this._pos.y, this._pos.z);
 
-      // Pitch vehicles along local slope
-      const yBack = computeHillProfileY(mapId, obs.groundX - 0.5);
-      const yFwd = computeHillProfileY(mapId, obs.groundX + 0.5);
-      mesh.rotation.x = Math.atan2(yFwd - yBack, TILE_WORLD_LEN);
+      // Pitch vehicles along local slope + orient along road curve & lane-merge yaw
+      const sBack = sampleLocalSpineAt(spine, obs.groundX - 0.5);
+      const sFwd = sampleLocalSpineAt(spine, obs.groundX + 0.5);
+      const obsSegLen = Math.hypot(sFwd.x - sBack.x, sFwd.z - sBack.z) || TILE_WORLD_LEN;
+      mesh.rotation.x = Math.atan2(sFwd.y - sBack.y, obsSegLen);
+      mesh.rotation.y = -roadHeading + (obs.headingRad ?? 0);
+
+      // Spin wheels, toggle rear brake taillights, and flash lane-merge turn signals
+      const wheelSpin = obs.wheelSpin ?? 0;
+      const brakeMat = obs.braking ? this.materials.brakeLightBright : this.materials.brakeLightDim;
+      const cueDir = obs.laneCueDir ?? 0;
+      const blinkOn = cueDir !== 0 && Math.sin(elapsedSec * 15) > 0;
+      for (let c = 0; c < mesh.children.length; c++) {
+        const ch = mesh.children[c];
+        if (ch.userData?.isWheel) {
+          ch.rotation.x = wheelSpin;
+        } else if (ch.userData?.isBrakeLight && ch instanceof THREE.Mesh) {
+          ch.material = brakeMat;
+        } else if (typeof ch.userData?.turnSignal === 'number' && ch instanceof THREE.Mesh) {
+          ch.material =
+            blinkOn && ch.userData.turnSignal === cueDir
+              ? this.materials.signalAmberOn
+              : this.materials.signalLampOff;
+        }
+      }
     }
     for (const [id, mesh] of this.obstacleMeshes) {
       if (!activeObsIds.has(id)) {
@@ -488,16 +693,14 @@ export class ThreeWorldRenderer {
       }
       const lat = coin.lanePos ?? coin.lane;
       const cEnv = sampleEnvironmentAt(mapId, Math.max(0, coin.groundX));
-      const hover = Math.sin(elapsedSec * 4.5 + coin.id * 0.7) * 0.1;
-      engineToThreeWorld(
-        coin.groundX,
-        activeX,
-        lat,
-        coin.z,
+      const cWScale = sampleRoadWidthScaleAt(
         mapId,
+        Math.max(0, coin.groundX),
         cEnv.roadScale,
-        this._pos
+        engine.activeBranch
       );
+      const hover = Math.sin(elapsedSec * 4.5 + coin.id * 0.7) * 0.1;
+      splineToThreeWorld(spine, coin.groundX, lat, coin.z, cWScale, this._pos);
       mesh.position.set(this._pos.x, this._pos.y + 0.35 + hover, this._pos.z);
       mesh.rotation.y = elapsedSec * (coin.kind === 'HISTORICAL' ? 1.9 : 3.2) + coin.id;
     }
@@ -513,13 +716,9 @@ export class ThreeWorldRenderer {
     let pCount = 0;
     for (const p of engine.particles) {
       if (!p.active || pCount >= MAX_PARTICLES) continue;
-      const pY = computeHillProfileY(mapId, p.groundX) + p.z * ENGINE_Z_TO_METERS;
+      splineToThreeWorld(spine, p.groundX, p.groundY, p.z, 1, this._pos);
       const lifeRatio = Math.max(0.1, p.life / p.maxLife);
-      this._dummy.position.set(
-        p.groundY * LANE_WORLD_WIDTH,
-        pY,
-        -(p.groundX - activeX) * TILE_WORLD_LEN
-      );
+      this._dummy.position.set(this._pos.x, this._pos.y, this._pos.z);
       this._dummy.scale.setScalar((p.size / 6) * lifeRatio);
       this._dummy.updateMatrix();
       this.particleMesh.setMatrixAt(pCount, this._dummy.matrix);
@@ -555,6 +754,38 @@ export class ThreeWorldRenderer {
       this.rainMesh.visible = false;
     }
 
+    // 10b. Ambient Afternoon Dust / Urban Diesel Exhaust / Coastal Mist Motes (disabled during heavy rain)
+    if (env.rainIntensity <= 0.12 && this.hazeSeeds.length > 0) {
+      this.hazeMesh.visible = true;
+      const hazeMat = this.hazeMesh.material as THREE.MeshBasicMaterial;
+      if (env.district.archTheme === 'coastal' || env.district.archTheme === 'port') {
+        hazeMat.color.setHex(0xdbeafe);
+        hazeMat.opacity = 0.2;
+      } else if (isDenseUrbanHaze) {
+        hazeMat.color.setHex(0xe5d3b3);
+        hazeMat.opacity = 0.24;
+      } else {
+        hazeMat.color.setHex(0xfef3c7);
+        hazeMat.opacity = 0.18;
+      }
+      this.hazeMesh.count = this.hazeSeeds.length;
+      for (let i = 0; i < this.hazeSeeds.length; i++) {
+        const mote = this.hazeSeeds[i];
+        const mx = ((((mote.x + elapsedSec * mote.vx) % 24) + 24) % 24) - 12;
+        const my = baseTerrainY + 0.5 + ((((mote.y + elapsedSec * mote.vy) % 3.6) + 3.6) % 3.6);
+        const mz = -((((Math.abs(mote.z) + elapsedSec * 1.6) % 36) + 36) % 36) - 3;
+        this._dummy.position.set(mx, my, mz);
+        this._dummy.rotation.set(0, elapsedSec * 0.5 + i, 0);
+        const s = 0.75 + (i % 3) * 0.35;
+        this._dummy.scale.set(s, s, s);
+        this._dummy.updateMatrix();
+        this.hazeMesh.setMatrixAt(i, this._dummy.matrix);
+      }
+      this.hazeMesh.instanceMatrix.needsUpdate = true;
+    } else {
+      this.hazeMesh.visible = false;
+    }
+
     // 11. Smooth Damped Third-Person / Flyover Camera + Trauma Shake
     const desired = computeDesiredCameraPose({
       phase: engine.phase,
@@ -565,6 +796,9 @@ export class ThreeWorldRenderer {
       speedMult: engine.speedMult,
       aspect: this.aspect,
       elapsedSec,
+      spine,
+      activeBranch: engine.activeBranch,
+      roadWidthScale: activeWScale,
     });
 
     if (!this.camInitialized) {
@@ -573,7 +807,7 @@ export class ThreeWorldRenderer {
       this.camFov = desired.fov;
       this.camInitialized = true;
     } else {
-      const smoothLambda = 9.5;
+      const smoothLambda = 8.4;
       this.camPos.x = dampScalar(this.camPos.x, desired.posX, smoothLambda, dt);
       this.camPos.y = dampScalar(this.camPos.y, desired.posY, smoothLambda, dt);
       this.camPos.z = dampScalar(this.camPos.z, desired.posZ, smoothLambda, dt);
@@ -616,6 +850,8 @@ export class ThreeWorldRenderer {
     (this.particleMesh.material as THREE.Material).dispose();
     this.rainMesh.geometry.dispose();
     (this.rainMesh.material as THREE.Material).dispose();
+    this.hazeMesh.geometry.dispose();
+    (this.hazeMesh.material as THREE.Material).dispose();
     this.backdrop.dispose();
     this.playerRig.dispose();
     this.materials.dispose();

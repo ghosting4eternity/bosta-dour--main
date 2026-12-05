@@ -5,10 +5,14 @@ export interface MaterialLibrary {
   asphalt: THREE.MeshStandardMaterial;
   wetAsphalt: THREE.MeshStandardMaterial;
   brickLane: THREE.MeshStandardMaterial;
+  hbbBrick: THREE.MeshStandardMaterial;
+  bfsBrick: THREE.MeshStandardMaterial;
+  concreteRoad: THREE.MeshStandardMaterial;
   mudRoad: THREE.MeshStandardMaterial;
   wetMudRoad: THREE.MeshStandardMaterial;
   bambooDeck: THREE.MeshStandardMaterial;
   bambooRaw: THREE.MeshStandardMaterial;
+  bambooFence: THREE.MeshStandardMaterial;
   footpath: THREE.MeshStandardMaterial;
   curbRed: THREE.MeshStandardMaterial;
   curbWhite: THREE.MeshStandardMaterial;
@@ -18,7 +22,11 @@ export interface MaterialLibrary {
   shoulderEarth: THREE.MeshStandardMaterial;
   grassGreen: THREE.MeshStandardMaterial;
   water: THREE.MeshStandardMaterial;
+  drainGrate: THREE.MeshStandardMaterial;
+  drainWater: THREE.MeshStandardMaterial;
   brickWall: THREE.MeshStandardMaterial;
+  weatheredPlaster: THREE.MeshStandardMaterial;
+  wroughtIronGrille: THREE.MeshStandardMaterial;
   tinRoof: THREE.MeshStandardMaterial;
   darkWindowGlass: THREE.MeshStandardMaterial;
   shutterSteel: THREE.MeshStandardMaterial;
@@ -35,6 +43,15 @@ export interface MaterialLibrary {
   foliageForest: THREE.MeshStandardMaterial;
   foliageLime: THREE.MeshStandardMaterial;
   contactShadow: THREE.MeshBasicMaterial;
+  crosswalkMat: THREE.MeshStandardMaterial;
+  speedBreakerMat: THREE.MeshStandardMaterial;
+  asphaltPatchMat: THREE.MeshStandardMaterial;
+  signalRedOn: THREE.MeshStandardMaterial;
+  signalAmberOn: THREE.MeshStandardMaterial;
+  signalGreenOn: THREE.MeshStandardMaterial;
+  signalLampOff: THREE.MeshStandardMaterial;
+  brakeLightDim: THREE.MeshStandardMaterial;
+  brakeLightBright: THREE.MeshStandardMaterial;
   wireElectrical: THREE.LineBasicMaterial;
   wireTelecom: THREE.LineBasicMaterial;
   getTintedStandard: (
@@ -90,6 +107,39 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
     })
   );
 
+  const hbbBrick = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.hbbBrickAlbedo,
+      bumpMap: textures.hbbBrickBump,
+      bumpScale: 0.04,
+      roughness: 0.88,
+      metalness: 0.02,
+    })
+  );
+
+  const bfsBrick = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.bfsBrickAlbedo,
+      bumpMap: textures.bfsBrickBump,
+      bumpScale: 0.035,
+      roughness: 0.9,
+      metalness: 0.02,
+    })
+  );
+
+  const concreteRoad = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.concreteRoadAlbedo,
+      bumpMap: textures.concreteRoadBump,
+      bumpScale: 0.028,
+      roughness: 0.86,
+      metalness: 0.03,
+    })
+  );
+
   const mudRoad = track(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -131,6 +181,17 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
     })
   );
 
+  const bambooFence = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.bambooFenceAlbedo,
+      bumpMap: textures.bambooFenceBump,
+      bumpScale: 0.035,
+      roughness: 0.86,
+      metalness: 0.02,
+    })
+  );
+
   const footpath = track(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -162,6 +223,25 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
     })
   );
 
+  const drainGrate = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.drainGrateAlbedo,
+      roughness: 0.88,
+      metalness: 0.04,
+    })
+  );
+
+  const drainWater = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b483f,
+      normalMap: textures.waterNormal,
+      normalScale: new THREE.Vector2(0.25, 0.25),
+      roughness: 0.12,
+      metalness: 0.18,
+    })
+  );
+
   const brickWall = track(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -169,6 +249,29 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
       bumpMap: textures.brickWallBump,
       bumpScale: 0.03,
       roughness: 0.88,
+    })
+  );
+
+  const weatheredPlaster = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.weatheredPlasterAlbedo,
+      bumpMap: textures.weatheredPlasterBump,
+      bumpScale: 0.03,
+      roughness: 0.9,
+    })
+  );
+
+  const wroughtIronGrille = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e2024,
+      map: textures.wroughtIronGrille,
+      alphaMap: textures.wroughtIronGrille,
+      transparent: true,
+      alphaTest: 0.2,
+      side: THREE.DoubleSide,
+      roughness: 0.55,
+      metalness: 0.65,
     })
   );
 
@@ -185,9 +288,11 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
 
   const darkWindowGlass = track(
     new THREE.MeshStandardMaterial({
-      color: 0x1e2c3a,
-      roughness: 0.18,
-      metalness: 0.35,
+      color: 0x2c4356,
+      emissive: 0x101e2b,
+      emissiveIntensity: 0.28,
+      roughness: 0.14,
+      metalness: 0.34,
     })
   );
 
@@ -255,6 +360,98 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
     })
   );
 
+  const crosswalkMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.crosswalkAlbedo,
+      roughness: 0.82,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+
+  const speedBreakerMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.speedBreakerAlbedo,
+      roughness: 0.78,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+
+  const asphaltPatchMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.asphaltPatchAlbedo,
+      transparent: true,
+      alphaTest: 0.15,
+      roughness: 0.84,
+      metalness: 0.03,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+
+  const signalRedOn = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xff3b3b,
+      emissive: 0xff1e1e,
+      emissiveIntensity: 2.0,
+      roughness: 0.2,
+    })
+  );
+
+  const signalAmberOn = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 1.9,
+      roughness: 0.2,
+    })
+  );
+
+  const signalGreenOn = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x16a34a,
+      emissiveIntensity: 1.9,
+      roughness: 0.2,
+    })
+  );
+
+  const signalLampOff = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x27272a,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+      roughness: 0.55,
+    })
+  );
+
+  const brakeLightDim = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x991b1b,
+      emissive: 0x7f1d1d,
+      emissiveIntensity: 0.35,
+      roughness: 0.35,
+    })
+  );
+
+  const brakeLightBright = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xff3b3b,
+      emissive: 0xff1e1e,
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+    })
+  );
+
   const wireElectrical = track(new THREE.LineBasicMaterial({ color: 0x18181b }));
   const wireTelecom = track(new THREE.LineBasicMaterial({ color: 0x292524 }));
 
@@ -283,10 +480,14 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
     asphalt,
     wetAsphalt,
     brickLane,
+    hbbBrick,
+    bfsBrick,
+    concreteRoad,
     mudRoad,
     wetMudRoad,
     bambooDeck,
     bambooRaw,
+    bambooFence,
     footpath,
     curbRed,
     curbWhite,
@@ -296,7 +497,11 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
     shoulderEarth,
     grassGreen,
     water,
+    drainGrate,
+    drainWater,
     brickWall,
+    weatheredPlaster,
+    wroughtIronGrille,
     tinRoof,
     darkWindowGlass,
     shutterSteel,
@@ -313,6 +518,15 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
     foliageForest,
     foliageLime,
     contactShadow,
+    crosswalkMat,
+    speedBreakerMat,
+    asphaltPatchMat,
+    signalRedOn,
+    signalAmberOn,
+    signalGreenOn,
+    signalLampOff,
+    brakeLightDim,
+    brakeLightBright,
     wireElectrical,
     wireTelecom,
     getTintedStandard,

@@ -643,6 +643,8 @@ export function renderGame(
         obs.kind === 'BUS' ||
         obs.kind === 'TRUCK' ||
         obs.kind === 'CNG_TRAFFIC' ||
+        obs.kind === 'EASY_BIKE' ||
+        obs.kind === 'LEGUNA' ||
         obs.kind === 'CAR' ||
         obs.kind === 'MOTORCYCLE' ||
         obs.kind === 'BICYCLE' ||
@@ -1967,6 +1969,60 @@ function drawStreetProp(
     return;
   }
 
+  if (
+    prop.kind === 'BUS_STOP' ||
+    prop.kind === 'TRAFFIC_SIGNAL' ||
+    prop.kind === 'DIRECTION_BOARD' ||
+    prop.kind === 'TEA_VENDOR' ||
+    prop.kind === 'STREET_VENDOR'
+  ) {
+    const lat = prop.lateralOffset ?? (prop.kind === 'BUS_STOP' ? 3.25 : 2.3);
+    const pt = projectPoint(cam, relX, s * (lat * roadScale), 0);
+    const sc = pt.scale;
+    const lw = Math.max(1, 1.6 * sc);
+
+    if (prop.kind === 'TRAFFIC_SIGNAL') {
+      ctx.fillStyle = mixHexColor('#334155', fogColor, vis.fogMix);
+      ctx.fillRect(pt.x - 2.5 * sc, pt.y - 98 * sc, 5 * sc, 98 * sc);
+      ctx.fillStyle = mixHexColor('#111827', fogColor, vis.fogMix);
+      ctx.fillRect(pt.x - 6 * sc, pt.y - 105 * sc, 12 * sc, 28 * sc);
+      ctx.fillStyle = '#EF4444';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y - 99 * sc, 2.8 * sc, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (prop.kind === 'DIRECTION_BOARD') {
+      ctx.fillStyle = mixHexColor('#475569', fogColor, vis.fogMix);
+      ctx.fillRect(pt.x - 14 * sc, pt.y - 78 * sc, 3 * sc, 78 * sc);
+      ctx.fillRect(pt.x + 11 * sc, pt.y - 78 * sc, 3 * sc, 78 * sc);
+      ctx.fillStyle = mixHexColor('#14532D', fogColor, vis.fogMix);
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = lw;
+      ctx.fillRect(pt.x - 32 * sc, pt.y - 98 * sc, 64 * sc, 26 * sc);
+      ctx.strokeRect(pt.x - 32 * sc, pt.y - 98 * sc, 64 * sc, 26 * sc);
+    } else if (prop.kind === 'BUS_STOP') {
+      ctx.fillStyle = mixHexColor('#0F766E', fogColor, vis.fogMix);
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = lw;
+      ctx.fillRect(pt.x - 30 * sc, pt.y - 68 * sc, 60 * sc, 8 * sc);
+      ctx.fillStyle = mixHexColor('#475569', fogColor, vis.fogMix);
+      ctx.fillRect(pt.x - 24 * sc, pt.y - 60 * sc, 4 * sc, 60 * sc);
+      ctx.fillRect(pt.x + 20 * sc, pt.y - 60 * sc, 4 * sc, 60 * sc);
+    } else {
+      // TEA_VENDOR / STREET_VENDOR
+      ctx.fillStyle = mixHexColor('#B45309', fogColor, vis.fogMix);
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = lw;
+      ctx.fillRect(pt.x - 10 * sc, pt.y - 24 * sc, 20 * sc, 16 * sc);
+      ctx.strokeRect(pt.x - 10 * sc, pt.y - 24 * sc, 20 * sc, 16 * sc);
+      ctx.fillStyle = mixHexColor('#D49563', fogColor, vis.fogMix);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y - 34 * sc, 4.5 * sc, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
   if (prop.kind === 'BILLBOARD') {
     const bbLat = prop.lateralOffset ?? 3.34;
     const base = projectPoint(cam, relX, s * (bbLat * roadScale), 0);
@@ -2334,13 +2390,81 @@ function drawRoadHazard(
   fogMix: number,
   alpha: number
 ): void {
-  const pos = projectPoint(cam, relX, obs.lane, 0);
+  const pos = projectPoint(cam, relX, obs.lanePos ?? obs.lane, 0);
   const sc = pos.scale;
   const lw = Math.max(1, 2.2 * sc);
   const ink = mixHexColor(PALETTE.ink, fogColor, fogMix);
 
   ctx.save();
   ctx.globalAlpha = alpha;
+
+  if (obs.kind === 'SPEED_BREAKER') {
+    const w = 82 * sc;
+    const h = 11 * sc;
+    ctx.fillStyle = mixHexColor('#18181B', fogColor, fogMix * 0.6);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = lw;
+    ctx.fillRect(pos.x - w * 0.5, pos.y - h, w, h);
+    ctx.fillStyle = mixHexColor('#FACC15', fogColor, fogMix * 0.6);
+    for (let i = -2; i <= 2; i += 2) {
+      ctx.fillRect(pos.x + i * 14 * sc - 7 * sc, pos.y - h, 14 * sc, h);
+    }
+    ctx.strokeRect(pos.x - w * 0.5, pos.y - h, w, h);
+    ctx.restore();
+    return;
+  }
+
+  if (obs.kind === 'ROADWORK_BARRICADE') {
+    const w = 64 * sc;
+    const h = 42 * sc;
+    ctx.fillStyle = mixHexColor('#F97316', fogColor, fogMix * 0.6);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = lw;
+    ctx.fillRect(pos.x - w * 0.5, pos.y - h, w, 12 * sc);
+    ctx.strokeRect(pos.x - w * 0.5, pos.y - h, w, 12 * sc);
+    ctx.fillStyle = mixHexColor('#FAF5E8', fogColor, fogMix * 0.6);
+    ctx.fillRect(pos.x - w * 0.28, pos.y - h, w * 0.22, 12 * sc);
+    ctx.fillRect(pos.x + w * 0.14, pos.y - h, w * 0.22, 12 * sc);
+    ctx.fillStyle = mixHexColor('#475569', fogColor, fogMix * 0.6);
+    ctx.fillRect(pos.x - w * 0.42, pos.y - h + 12 * sc, 5 * sc, h - 12 * sc);
+    ctx.fillRect(pos.x + w * 0.42 - 5 * sc, pos.y - h + 12 * sc, 5 * sc, h - 12 * sc);
+    ctx.restore();
+    return;
+  }
+
+  if (obs.kind === 'VENDING_CART') {
+    const w = 68 * sc;
+    const h = 46 * sc;
+    ctx.fillStyle = mixHexColor('#8C6239', fogColor, fogMix * 0.6);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = lw;
+    ctx.fillRect(pos.x - w * 0.5, pos.y - h, w, 24 * sc);
+    ctx.strokeRect(pos.x - w * 0.5, pos.y - h, w, 24 * sc);
+    ctx.fillStyle = mixHexColor('#EF4444', fogColor, fogMix * 0.6);
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y - h - 16 * sc, 24 * sc, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (obs.kind === 'FALLEN_BRANCH') {
+    const w = 60 * sc;
+    ctx.strokeStyle = mixHexColor('#5C3A21', fogColor, fogMix * 0.6);
+    ctx.lineWidth = Math.max(2, 6 * sc);
+    ctx.beginPath();
+    ctx.moveTo(pos.x - w * 0.5, pos.y - 4 * sc);
+    ctx.lineTo(pos.x + w * 0.45, pos.y - 16 * sc);
+    ctx.stroke();
+    ctx.fillStyle = mixHexColor('#15803D', fogColor, fogMix * 0.6);
+    ctx.beginPath();
+    ctx.arc(pos.x + 12 * sc, pos.y - 18 * sc, 12 * sc, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
 
   if (obs.kind === 'RAIN_PUDDLE') {
     // Organic multi-lobed rain puddle with muddy verge & soft sky reflection
@@ -2452,6 +2576,29 @@ function drawRoadHazard(
     ctx.moveTo(pos.x - 4 * sc, pos.y + 11 * sc);
     ctx.lineTo(pos.x - 12 * sc, pos.y + 18 * sc);
     ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (obs.kind === 'OVERHEAD_BARRIER' || obs.kind === 'CONSTRUCTION_GANTRY') {
+    const isBamboo = obs.kind === 'CONSTRUCTION_GANTRY';
+    const postHalf = 36 * sc;
+    const beamBottom = 64 * sc;
+    const beamTop = 86 * sc;
+    ctx.fillStyle = isBamboo ? mixHexColor('#9C7245', fogColor, fogMix * 0.6) : mixHexColor('#272A30', fogColor, fogMix * 0.6);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = lw;
+    ctx.fillRect(pos.x - postHalf - 3 * sc, pos.y - beamTop, 6 * sc, beamTop);
+    ctx.strokeRect(pos.x - postHalf - 3 * sc, pos.y - beamTop, 6 * sc, beamTop);
+    ctx.fillRect(pos.x + postHalf - 3 * sc, pos.y - beamTop, 6 * sc, beamTop);
+    ctx.strokeRect(pos.x + postHalf - 3 * sc, pos.y - beamTop, 6 * sc, beamTop);
+
+    ctx.fillStyle = isBamboo ? mixHexColor('#B7944B', fogColor, fogMix * 0.6) : mixHexColor('#F59E0B', fogColor, fogMix * 0.6);
+    ctx.fillRect(pos.x - postHalf - 4 * sc, pos.y - beamTop, (postHalf + 4 * sc) * 2, beamTop - beamBottom);
+    ctx.strokeRect(pos.x - postHalf - 4 * sc, pos.y - beamTop, (postHalf + 4 * sc) * 2, beamTop - beamBottom);
+
+    ctx.fillStyle = mixHexColor('#DC2626', fogColor, fogMix * 0.6);
+    ctx.fillRect(pos.x - 18 * sc, pos.y - beamTop - 8 * sc, 36 * sc, 10 * sc);
     ctx.restore();
     return;
   }

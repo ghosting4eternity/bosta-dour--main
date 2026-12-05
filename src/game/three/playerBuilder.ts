@@ -297,11 +297,13 @@ export function updatePlayerRig(
   terrainY: number,
   elapsedSec: number,
   textures: ProceduralTextureSet,
-  materials: MaterialLibrary
+  materials: MaterialLibrary,
+  roadWidthScale = 1,
+  roadCurvatureKappa = 0
 ): void {
   applyCosmeticsToRig(rig, engine.equippedCosmetics, textures, materials);
 
-  const worldX = engine.phase === 'title' ? 0 : engine.lanePos * LANE_WORLD_WIDTH;
+  const worldX = engine.phase === 'title' ? 0 : engine.lanePos * LANE_WORLD_WIDTH * roadWidthScale;
   const jumpMeters = engine.z * ENGINE_Z_TO_METERS;
 
   rig.root.position.set(worldX, terrainY + jumpMeters, 0);
@@ -309,9 +311,14 @@ export function updatePlayerRig(
   // Squash & stretch around grounded sack base
   rig.bodyGroup.scale.set(engine.scaleX, engine.scaleY, engine.scaleX);
 
-  // Subtle lean into lane switch + forward hop cadence + stumble wobble
-  const laneDelta = engine.phase === 'title' ? 0 : engine.lane - engine.lanePos;
-  const rollZ = -laneDelta * 0.24;
+  // Smooth continuous steering yaw & bank + subtle curve alignment, returning upright on release
+  const steerAngle = engine.phase === 'title' ? 0 : engine.steerAngleRad;
+  const curveLookYaw =
+    engine.phase === 'title'
+      ? 0
+      : -Math.max(-0.14, Math.min(0.14, roadCurvatureKappa * 3.0));
+  const yawY = -steerAngle + curveLookYaw;
+  const rollZ = -steerAngle * 0.68;
   const hopPitch = Math.max(-0.18, Math.min(0.2, engine.vz * 0.00024));
 
   if (engine.playerState === 'DEAD') {
@@ -319,11 +326,11 @@ export function updatePlayerRig(
   } else if (engine.playerState === 'STUMBLE') {
     rig.bodyGroup.rotation.set(
       hopPitch + 0.14,
-      Math.sin(elapsedSec * 16) * 0.14,
+      yawY + Math.sin(elapsedSec * 16) * 0.14,
       rollZ + Math.sin(elapsedSec * 18) * 0.16
     );
   } else {
-    rig.bodyGroup.rotation.set(hopPitch, 0, rollZ);
+    rig.bodyGroup.rotation.set(hopPitch, yawY, rollZ);
   }
 
   // Cheerful arm & head bob synchronized to hop

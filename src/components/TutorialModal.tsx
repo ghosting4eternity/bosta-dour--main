@@ -254,7 +254,9 @@ export function TutorialModal({
     };
 
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
   }, [mode, open, triggerDemoAction]);
 
   useEffect(() => {
@@ -839,8 +841,8 @@ export function TutorialModal({
         </h3>
         <p className="mt-1 text-xs font-medium text-[#F5EEDB]/88 leading-relaxed">
           {isEn
-            ? 'Try real lane switches & high jumps without losing coins or ending a run.'
-            : 'কোনো কয়েন না হারিয়ে ঢাকার রাস্তায় লাফ ও লেন বদলানোর হাতে-কলমে অনুশীলন করুন।'}
+            ? 'Practice 3-lane dodging, jumping, and fast-falling without losing coins or ending a run.'
+            : 'কোনো কয়েন না হারিয়ে ঢাকার রাস্তায় ৩-লেনে ডজ, লাফ ও দ্রুত নিচে নামার অনুশীলন করুন।'}
         </p>
       </div>
       <button
@@ -998,11 +1000,11 @@ export function TutorialModal({
                 <div className="text-xs sm:text-sm font-bold text-[#1E1B18]">
                   {practiceStats.jumping
                     ? isEn
-                      ? 'Great high jump! Now try switching lanes left or right.'
-                      : 'দারুণ উঁচু লাফ! এবার বাম বা ডান লেন বদলে দেখুন।'
+                      ? 'Great jump! Press S / ↓ to Fast Fall or A / D to switch lanes.'
+                      : 'দারুণ লাফ! এবার S / ↓ দিয়ে দ্রুত নামুন বা A / D দিয়ে লেন বদলান।'
                     : isEn
-                      ? 'Safe practice run — swipe on road, tap buttons, or press A/D/W/S/Space.'
-                      : 'রাস্তায় সোয়াইপ, নিচের বাটন অথবা কী-বোর্ড (A/D/W/S/Space) দিয়ে অনুশীলন করুন।'}
+                      ? 'Safe practice run — press A/D to switch lanes, Space/W to jump, S to fast-fall.'
+                      : 'নিরাপদ অনুশীলন — A/D দিয়ে লেন বদলান, Space/W দিয়ে লাফ দিন, S দিয়ে দ্রুত নামুন।'}
                 </div>
                 <div className="flex items-center gap-3 text-xs font-extrabold font-mono-num">
                   <span className="text-[#174E3B]">
@@ -1040,14 +1042,14 @@ export function TutorialModal({
                     onClick={() => practiceEngineRef.current?.requestHighHop()}
                     className="px-3.5 py-2.5 rounded-xl bg-[#174E3B] hover:bg-[#113B2C] border-2 border-[#1E1B18] shadow-[0_2px_0_#1E1B18] text-xs font-extrabold text-[#F5EEDB] cursor-pointer min-h-[44px]"
                   >
-                    {isEn ? '↑ High Jump' : '↑ উঁচু লাফ'}
+                    {isEn ? '↑ Jump' : '↑ লাফ দিন'}
                   </button>
                   <button
                     type="button"
                     onClick={() => practiceEngineRef.current?.requestFastFall()}
                     className="px-3.5 py-2.5 rounded-xl bg-[#F5EEDB] hover:bg-[#FAF5E8] border-2 border-[#1E1B18] shadow-[0_2px_0_#1E1B18] text-xs font-extrabold text-[#1E1B18] cursor-pointer min-h-[44px]"
                   >
-                    {isEn ? '↓ Fast Drop' : '↓ দ্রুত নামা'}
+                    {isEn ? '↓ Fast Fall' : '↓ দ্রুত নামা'}
                   </button>
                   <button
                     type="button"

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BUILDING_DEPTH_X, type ShopIdentity } from '../shops';
 import type {
+  ActiveBranchState,
   CoinKind,
   LandmarkEntity,
   MapId,
@@ -10,34 +11,188 @@ import type {
 } from '../types';
 import { buildVehicleOrObstacleMesh } from './vehicleBuilder';
 import {
+  computeFullElevationY,
   computeHillProfileY,
   ENGINE_Z_TO_METERS,
   LANE_WORLD_WIDTH,
+  splineToThreeWorld,
   TILE_WORLD_LEN,
 } from './coordinates';
 import type { MaterialLibrary } from './materials';
 import type { ProceduralTextureSet } from './textures';
 import { sampleEnvironmentAt, type SampledEnvironment } from '../worldSegments';
 import { resolveRoadZoneLayoutForBiome, resolveSlotArrangementRole, sampleRoadStripAt } from '../placement';
+import { getIntersectionAt, ROAD_TYPOLOGIES, wrapGroundX } from '../roadNetwork';
+import {
+  findBranchForkVisualAt,
+  sampleLocalSpineAt,
+  sampleRoadWidthScaleAt,
+  type LocalSpineTable,
+  type SpineSample,
+} from '../roadSpline';
+
+function createMiteredQuadGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const positions = new Float32Array(4 * 3);
+  const normals = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
+  const uvs = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex([0, 1, 2, 1, 3, 2]);
+  return geo;
+}
+
+function updateMiteredQuad(
+  mesh: THREE.Mesh,
+  dx1: number,
+  dy1: number,
+  dz1: number,
+  nx0: number,
+  nz0: number,
+  nx1: number,
+  nz1: number,
+  latL0: number,
+  latR0: number,
+  latL1: number,
+  latR1: number,
+  yOff: number
+): void {
+  const posAttr = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const arr = posAttr.array as Float32Array;
+  arr[0] = nx0 * latL0;
+  arr[1] = yOff;
+  arr[2] = nz0 * latL0;
+  arr[3] = nx0 * latR0;
+  arr[4] = yOff;
+  arr[5] = nz0 * latR0;
+  arr[6] = dx1 + nx1 * latL1;
+  arr[7] = dy1 + yOff;
+  arr[8] = dz1 + nz1 * latL1;
+  arr[9] = dx1 + nx1 * latR1;
+  arr[10] = dy1 + yOff;
+  arr[11] = dz1 + nz1 * latR1;
+  posAttr.needsUpdate = true;
+  mesh.geometry.computeBoundingSphere();
+}
+
+function createMiteredPrismGeometry(): THREE.BufferGeometry {
+  // 12 vertices: 0..3 top, 4..7 left side, 8..11 right side
+  const geo = new THREE.BufferGeometry();
+  const positions = new Float32Array(12 * 3);
+  const normals = new Float32Array([
+    0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0,
+    -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0,
+    1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0,
+  ]);
+  const uvs = new Float32Array([
+    0, 0, 1, 0, 0, 1, 1, 1,
+    0, 0, 1, 0, 0, 1, 1, 1,
+    0, 0, 1, 0, 0, 1, 1, 1,
+  ]);
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex([
+    0, 1, 2, 1, 3, 2,
+    4, 5, 6, 5, 7, 6,
+    8, 9, 10, 9, 11, 10,
+  ]);
+  return geo;
+}
+
+function updateMiteredPrism(
+  mesh: THREE.Mesh,
+  dx1: number,
+  dy1: number,
+  dz1: number,
+  nx0: number,
+  nz0: number,
+  nx1: number,
+  nz1: number,
+  latL0: number,
+  latR0: number,
+  latL1: number,
+  latR1: number,
+  yBot: number,
+  yTop: number
+): void {
+  const posAttr = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const arr = posAttr.array as Float32Array;
+  const l0x = nx0 * latL0;
+  const l0z = nz0 * latL0;
+  const r0x = nx0 * latR0;
+  const r0z = nz0 * latR0;
+  const l1x = dx1 + nx1 * latL1;
+  const l1z = dz1 + nz1 * latL1;
+  const r1x = dx1 + nx1 * latR1;
+  const r1z = dz1 + nz1 * latR1;
+
+  // Top face (0..3)
+  arr[0] = l0x; arr[1] = yTop; arr[2] = l0z;
+  arr[3] = r0x; arr[4] = yTop; arr[5] = r0z;
+  arr[6] = l1x; arr[7] = dy1 + yTop; arr[8] = l1z;
+  arr[9] = r1x; arr[10] = dy1 + yTop; arr[11] = r1z;
+
+  // Left wall (facing -N): 4=BL_top, 5=FL_top, 6=BL_bot, 7=FL_bot
+  arr[12] = l0x; arr[13] = yTop; arr[14] = l0z;
+  arr[15] = l1x; arr[16] = dy1 + yTop; arr[17] = l1z;
+  arr[18] = l0x; arr[19] = yBot; arr[20] = l0z;
+  arr[21] = l1x; arr[22] = dy1 + yBot; arr[23] = l1z;
+
+  // Right wall (facing +N): 8=BR_bot, 9=FR_bot, 10=BR_top, 11=FR_top
+  arr[24] = r0x; arr[25] = yBot; arr[26] = r0z;
+  arr[27] = r1x; arr[28] = dy1 + yBot; arr[29] = r1z;
+  arr[30] = r0x; arr[31] = yTop; arr[32] = r0z;
+  arr[33] = r1x; arr[34] = dy1 + yTop; arr[35] = r1z;
+
+  posAttr.needsUpdate = true;
+  mesh.geometry.computeVertexNormals();
+  mesh.geometry.computeBoundingSphere();
+}
 
 /**
- * Builds a reusable 3.0m long longitudinal road slice group with carriageway,
- * lane markings, NMV lane, alternating curbs, shoulder, footpath, water/embankment,
- * and optional bamboo canal bridge pilings & guardrails.
+ * Builds a reusable 3.0m long longitudinal road slice group with curved mitered carriageway,
+ * LGED surface materials, NMV lane, raised arterial dividers, roadside drains,
+ * localized waterlogging, Chhara culverts, Haor wave-protection embankments,
+ * alternating curbs, shoulder, footpath, water, bamboo canal bridge rails,
+ * Y-fork branch arms, and dynamic intersection aprons / crosswalks / asphalt repair patches.
  */
 export interface RoadSliceRig {
   group: THREE.Group;
+  midAnchor: THREE.Group;
   carriageway: THREE.Mesh;
+  forkArmLeft: THREE.Mesh;
+  forkArmRight: THREE.Mesh;
+  forkLineLeft: THREE.Mesh;
+  forkLineRight: THREE.Mesh;
+  sideRoadLeft: THREE.Mesh;
+  sideRoadRight: THREE.Mesh;
+  sideDashLeft: THREE.Mesh;
+  sideDashRight: THREE.Mesh;
+  crosswalkMesh: THREE.Mesh;
+  roundaboutRing: THREE.Mesh;
+  asphaltPatch: THREE.Mesh;
   nmvLeft: THREE.Mesh;
   nmvRight: THREE.Mesh;
   nmvLineLeft: THREE.Mesh;
   nmvLineRight: THREE.Mesh;
   dashLeft: THREE.Mesh;
   dashRight: THREE.Mesh;
+  dividerLeft: THREE.Mesh;
+  dividerRight: THREE.Mesh;
+  dividerShrubLeft: THREE.Mesh;
+  dividerShrubRight: THREE.Mesh;
   curbLeft: THREE.Mesh;
   curbRight: THREE.Mesh;
   shoulderLeft: THREE.Mesh;
   shoulderRight: THREE.Mesh;
+  drainLeft: THREE.Mesh;
+  drainRight: THREE.Mesh;
+  drainOpenSlit: THREE.Mesh;
+  drainWarnGroup: THREE.Group;
+  waterlogLeft: THREE.Mesh;
+  waterlogRight: THREE.Mesh;
   footpathLeft: THREE.Mesh;
   footpathRight: THREE.Mesh;
   skirtLeft: THREE.Mesh;
@@ -45,80 +200,222 @@ export interface RoadSliceRig {
   waterLeft: THREE.Mesh;
   waterRight: THREE.Mesh;
   waterUnderBridge: THREE.Mesh;
+  haorRevetmentLeft: THREE.Mesh;
+  haorRevetmentRight: THREE.Mesh;
+  culvertGroup: THREE.Group;
   bridgeRails: THREE.Group;
   waterfrontRail: THREE.Group;
   socialDetail: THREE.Group;
+  vendorEncroachment: THREE.Group;
+  sideCornerLeft: THREE.Group;
+  sideCornerRight: THREE.Group;
   lastSignature: string;
 }
 
 export function createRoadSliceRig(materials: MaterialLibrary): RoadSliceRig {
   const group = new THREE.Group();
-  const unitPlane = new THREE.PlaneGeometry(1, TILE_WORLD_LEN);
-  const unitBox = new THREE.BoxGeometry(1, 0.14, TILE_WORLD_LEN);
+  const midAnchor = new THREE.Group();
+  group.add(midAnchor);
 
-  const makeFlat = (mat: THREE.Material, y: number, shadow = true) => {
-    const m = new THREE.Mesh(unitPlane, mat);
-    m.rotation.x = -Math.PI * 0.5;
-    m.position.y = y;
+  const unitPlane = new THREE.PlaneGeometry(1, TILE_WORLD_LEN);
+
+  const makeMiteredFlat = (mat: THREE.Material, shadow = true) => {
+    const m = new THREE.Mesh(createMiteredQuadGeometry(), mat);
     m.receiveShadow = shadow;
+    m.frustumCulled = false;
     group.add(m);
     return m;
   };
 
-  const carriageway = makeFlat(materials.asphalt, 0.0);
-  const nmvLeft = makeFlat(materials.asphalt, 0.004);
-  const nmvRight = makeFlat(materials.asphalt, 0.004);
+  const makeMiteredSlab = (mat: THREE.Material, shadow = true) => {
+    const m = new THREE.Mesh(createMiteredPrismGeometry(), mat);
+    m.receiveShadow = shadow;
+    m.frustumCulled = false;
+    group.add(m);
+    return m;
+  };
 
-  const nmvLineLeft = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.11, TILE_WORLD_LEN),
+  const makeMidFlat = (mat: THREE.Material, y: number, shadow = true) => {
+    const m = new THREE.Mesh(unitPlane, mat);
+    m.rotation.x = -Math.PI * 0.5;
+    m.position.y = y;
+    m.receiveShadow = shadow;
+    midAnchor.add(m);
+    return m;
+  };
+
+  const carriageway = makeMiteredFlat(materials.asphalt, true);
+  const forkArmLeft = makeMiteredFlat(materials.asphalt, true);
+  forkArmLeft.visible = false;
+  const forkArmRight = makeMiteredFlat(materials.asphalt, true);
+  forkArmRight.visible = false;
+  const forkLineLeft = makeMiteredFlat(materials.nmvGoldLine, false);
+  forkLineLeft.visible = false;
+  const forkLineRight = makeMiteredFlat(materials.nmvGoldLine, false);
+  forkLineRight.visible = false;
+
+  const sideRoadLeft = makeMidFlat(materials.asphalt, -0.004);
+  sideRoadLeft.scale.set(54, 1, 1);
+  sideRoadLeft.visible = false;
+
+  const sideRoadRight = makeMidFlat(materials.asphalt, -0.004);
+  sideRoadRight.scale.set(54, 1, 1);
+  sideRoadRight.visible = false;
+
+  const sideDashGeo = new THREE.PlaneGeometry(3.2, 0.12);
+  const sideDashLeft = new THREE.Mesh(sideDashGeo, materials.laneDashWhite);
+  sideDashLeft.rotation.x = -Math.PI * 0.5;
+  sideDashLeft.position.y = 0.012;
+  sideDashLeft.visible = false;
+  midAnchor.add(sideDashLeft);
+
+  const sideDashRight = new THREE.Mesh(sideDashGeo, materials.laneDashWhite);
+  sideDashRight.rotation.x = -Math.PI * 0.5;
+  sideDashRight.position.y = 0.012;
+  sideDashRight.visible = false;
+  midAnchor.add(sideDashRight);
+
+  const crosswalkMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1.72),
+    materials.crosswalkMat
+  );
+  crosswalkMesh.rotation.x = -Math.PI * 0.5;
+  crosswalkMesh.position.y = 0.024;
+  crosswalkMesh.visible = false;
+  midAnchor.add(crosswalkMesh);
+
+  const roundaboutRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.15, 1.58, 24),
     materials.nmvGoldLine
   );
-  nmvLineLeft.rotation.x = -Math.PI * 0.5;
-  nmvLineLeft.position.y = 0.012;
-  group.add(nmvLineLeft);
+  roundaboutRing.rotation.x = -Math.PI * 0.5;
+  roundaboutRing.position.y = 0.026;
+  roundaboutRing.visible = false;
+  midAnchor.add(roundaboutRing);
 
-  const nmvLineRight = nmvLineLeft.clone();
-  group.add(nmvLineRight);
+  const asphaltPatch = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.45, 1.35),
+    materials.asphaltPatchMat
+  );
+  asphaltPatch.rotation.x = -Math.PI * 0.5;
+  asphaltPatch.position.y = 0.021;
+  asphaltPatch.visible = false;
+  midAnchor.add(asphaltPatch);
+
+  const nmvLeft = makeMiteredFlat(materials.asphalt, true);
+  const nmvRight = makeMiteredFlat(materials.asphalt, true);
+
+  const nmvLineLeft = makeMiteredFlat(materials.nmvGoldLine, false);
+  const nmvLineRight = makeMiteredFlat(materials.nmvGoldLine, false);
 
   const dashLeft = new THREE.Mesh(
     new THREE.PlaneGeometry(0.14, TILE_WORLD_LEN * 0.52),
     materials.laneDashWhite
   );
   dashLeft.rotation.x = -Math.PI * 0.5;
-  dashLeft.position.y = 0.012;
-  group.add(dashLeft);
+  dashLeft.position.y = 0.014;
+  midAnchor.add(dashLeft);
 
   const dashRight = dashLeft.clone();
-  group.add(dashRight);
+  midAnchor.add(dashRight);
 
-  const curbLeft = new THREE.Mesh(unitBox, materials.curbRed);
-  curbLeft.position.y = 0.07;
-  curbLeft.receiveShadow = true;
-  group.add(curbLeft);
+  // Raised arterial NMV/carriageway concrete barrier dividers
+  const dividerLeft = makeMiteredSlab(materials.curbWhite, true);
+  dividerLeft.visible = false;
+  const dividerRight = makeMiteredSlab(materials.curbWhite, true);
+  dividerRight.visible = false;
 
-  const curbRight = new THREE.Mesh(unitBox, materials.curbRed);
-  curbRight.position.y = 0.07;
-  curbRight.receiveShadow = true;
-  group.add(curbRight);
+  const shrubGeo = new THREE.SphereGeometry(0.26, 7, 6);
+  const dividerShrubLeft = new THREE.Mesh(shrubGeo, materials.foliageForest);
+  dividerShrubLeft.scale.set(0.95, 1.15, 1.2);
+  dividerShrubLeft.position.y = 0.36;
+  dividerShrubLeft.visible = false;
+  midAnchor.add(dividerShrubLeft);
 
-  const shoulderLeft = makeFlat(materials.shoulderEarth, 0.02);
-  const shoulderRight = makeFlat(materials.shoulderEarth, 0.02);
+  const dividerShrubRight = new THREE.Mesh(shrubGeo, materials.foliageEmerald);
+  dividerShrubRight.scale.set(0.95, 1.15, 1.2);
+  dividerShrubRight.position.y = 0.36;
+  dividerShrubRight.visible = false;
+  midAnchor.add(dividerShrubRight);
 
-  const footpathLeft = new THREE.Mesh(unitBox, materials.footpath);
-  footpathLeft.position.y = 0.07;
-  footpathLeft.receiveShadow = true;
-  group.add(footpathLeft);
+  const curbLeft = makeMiteredSlab(materials.curbRed, true);
+  const curbRight = makeMiteredSlab(materials.curbRed, true);
 
-  const footpathRight = new THREE.Mesh(unitBox, materials.footpath);
-  footpathRight.position.y = 0.07;
-  footpathRight.receiveShadow = true;
-  group.add(footpathRight);
+  const shoulderLeft = makeMiteredFlat(materials.shoulderEarth, true);
+  const shoulderRight = makeMiteredFlat(materials.shoulderEarth, true);
 
-  const skirtLeft = makeFlat(materials.grassGreen, -0.02);
-  const skirtRight = makeFlat(materials.grassGreen, -0.02);
-  const waterLeft = makeFlat(materials.water, -0.45, false);
-  const waterRight = makeFlat(materials.water, -0.45, false);
-  const waterUnderBridge = makeFlat(materials.water, -1.65, false);
+  // Urban concrete roadside drains
+  const drainLeft = makeMiteredSlab(materials.drainGrate, false);
+  drainLeft.visible = false;
+  const drainRight = makeMiteredSlab(materials.drainGrate, false);
+  drainRight.visible = false;
+
+  const drainOpenSlit = makeMiteredFlat(materials.drainWater, false);
+  drainOpenSlit.visible = false;
+
+  const drainWarnGroup = new THREE.Group();
+  const warnBamboo = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.02, 0.025, 0.95, 6),
+    materials.bambooRaw
+  );
+  warnBamboo.position.set(0, 0.45, 0);
+  warnBamboo.rotation.z = -0.18;
+  const warnRag = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.14, 0.03),
+    materials.curbRed
+  );
+  warnRag.position.set(0.12, 0.85, 0);
+  drainWarnGroup.add(warnBamboo, warnRag);
+  drainWarnGroup.visible = false;
+  midAnchor.add(drainWarnGroup);
+
+  const waterlogLeft = makeMiteredFlat(materials.drainWater, false);
+  waterlogLeft.visible = false;
+  const waterlogRight = makeMiteredFlat(materials.drainWater, false);
+  waterlogRight.visible = false;
+
+  const footpathLeft = makeMiteredSlab(materials.footpath, true);
+  const footpathRight = makeMiteredSlab(materials.footpath, true);
+
+  const skirtLeft = makeMiteredFlat(materials.grassGreen, true);
+  const skirtRight = makeMiteredFlat(materials.grassGreen, true);
+  const waterLeft = makeMiteredFlat(materials.water, false);
+  const waterRight = makeMiteredFlat(materials.water, false);
+  const waterUnderBridge = makeMiteredFlat(materials.water, false);
+
+  const revetGeo = new THREE.BoxGeometry(1.35, 0.62, TILE_WORLD_LEN);
+  const haorRevetmentLeft = new THREE.Mesh(revetGeo, materials.concreteRoad);
+  haorRevetmentLeft.position.y = -0.22;
+  haorRevetmentLeft.rotation.z = 0.42;
+  haorRevetmentLeft.visible = false;
+  midAnchor.add(haorRevetmentLeft);
+
+  const haorRevetmentRight = new THREE.Mesh(revetGeo, materials.concreteRoad);
+  haorRevetmentRight.position.y = -0.22;
+  haorRevetmentRight.rotation.z = -0.42;
+  haorRevetmentRight.visible = false;
+  midAnchor.add(haorRevetmentRight);
+
+  // Sylhet Chhara hill-stream box culvert parapet walls + flowing water underneath
+  const culvertGroup = new THREE.Group();
+  for (const side of [-1, 1] as const) {
+    const wall = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.82, TILE_WORLD_LEN),
+      materials.concretePole
+    );
+    wall.position.set(side * 5.3, 0.42, 0);
+    wall.castShadow = true;
+    culvertGroup.add(wall);
+  }
+  const chharaStream = new THREE.Mesh(
+    new THREE.PlaneGeometry(42, TILE_WORLD_LEN * 0.94),
+    materials.water
+  );
+  chharaStream.rotation.x = -Math.PI * 0.5;
+  chharaStream.position.y = -0.68;
+  culvertGroup.add(chharaStream);
+  culvertGroup.visible = false;
+  midAnchor.add(culvertGroup);
 
   // Bamboo canal bridge lashed rails + pilings
   const bridgeRails = new THREE.Group();
@@ -138,7 +435,7 @@ export function createRoadSliceRig(materials: MaterialLibrary): RoadSliceRig {
     bridgeRails.add(post, topRail, midRail);
   }
   bridgeRails.visible = false;
-  group.add(bridgeRails);
+  midAnchor.add(bridgeRails);
 
   // Low waterfront promenade railing along coastal/riverfront ghats
   const waterfrontRail = new THREE.Group();
@@ -154,9 +451,8 @@ export function createRoadSliceRig(materials: MaterialLibrary): RoadSliceRig {
   wfBar.position.set(0, 0.68, 0);
   waterfrontRail.add(wfPost, wfBar);
   waterfrontRail.visible = false;
-  group.add(waterfrontRail);
+  midAnchor.add(waterfrontRail);
 
-  // Realistic urban shoulder/curb social detail (stacked construction bricks / corner municipal bin)
   const socialDetail = new THREE.Group();
   const brickPile = new THREE.Mesh(
     new THREE.BoxGeometry(0.55, 0.34, 0.72),
@@ -171,21 +467,164 @@ export function createRoadSliceRig(materials: MaterialLibrary): RoadSliceRig {
   sandCone.position.set(0.35, 0.16, 0.35);
   socialDetail.add(brickPile, sandCone);
   socialDetail.visible = false;
-  group.add(socialDetail);
+  midAnchor.add(socialDetail);
+
+  const vendorEncroachment = new THREE.Group();
+  const basket = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28, 0.19, 0.28, 9),
+    materials.bambooFence
+  );
+  basket.position.set(0, 0.14, 0);
+  const crate = new THREE.Mesh(
+    new THREE.BoxGeometry(0.36, 0.26, 0.38),
+    materials.woodTimber
+  );
+  crate.position.set(0.06, 0.13, 0.44);
+  const crateTop = new THREE.Mesh(
+    new THREE.BoxGeometry(0.3, 0.2, 0.32),
+    materials.getTintedStandard('#9A6B43', 0.88, 0.02)
+  );
+  crateTop.position.set(0.06, 0.36, 0.44);
+  const stool = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.17, 0.32, 8),
+    materials.getTintedStandard('#E11D48', 0.52, 0.05)
+  );
+  stool.position.set(-0.22, 0.16, -0.34);
+  const produceMound = new THREE.Mesh(
+    new THREE.SphereGeometry(0.22, 8, 6),
+    materials.getTintedStandard('#EA580C', 0.82, 0.02)
+  );
+  produceMound.scale.y = 0.65;
+  produceMound.position.set(0, 0.28, 0);
+  vendorEncroachment.add(basket, crate, crateTop, stool, produceMound);
+  vendorEncroachment.visible = false;
+  midAnchor.add(vendorEncroachment);
+
+  const sideWinGeo = new THREE.BoxGeometry(1.1, 1.35, 0.14);
+  const sideEndWinGeo = new THREE.BoxGeometry(0.14, 1.35, 1.15);
+  const sideShutterGeo = new THREE.BoxGeometry(5.6, 2.25, 0.16);
+  const sideParapetGeoA = new THREE.BoxGeometry(7.7, 0.48, 5.6);
+  const sideParapetGeoB = new THREE.BoxGeometry(8.7, 0.52, 5.8);
+
+  const buildSideCornerFlank = (sideSign: -1 | 1): THREE.Group => {
+    const flank = new THREE.Group();
+    const walkStripMat = materials.footpath;
+    const facadeMatA = materials.weatheredPlaster;
+    const facadeMatB = materials.brickWall;
+    const trimMat = materials.getTintedStandard('#C27D57', 0.82, 0.04);
+    const awningMat = materials.getTintedStandard('#0F766E', 0.6, 0.15);
+
+    for (const zDir of [-1, 1] as const) {
+      const sideWalk = new THREE.Mesh(
+        new THREE.BoxGeometry(44, 0.12, 2.2),
+        walkStripMat
+      );
+      sideWalk.position.set(sideSign * 31, 0.06, zDir * 1.1);
+      sideWalk.receiveShadow = true;
+      flank.add(sideWalk);
+
+      const b1X = sideSign * 19.5;
+      const b1Z = zDir * 4.8;
+      const b1 = new THREE.Mesh(
+        new THREE.BoxGeometry(7.5, 9.8, 5.4),
+        zDir === -1 ? facadeMatA : facadeMatB
+      );
+      b1.position.set(b1X, 4.9, b1Z);
+      b1.castShadow = true;
+
+      const p1 = new THREE.Mesh(sideParapetGeoA, trimMat);
+      p1.position.set(b1X, 10.04, b1Z);
+
+      const aw1 = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.16, 1.1), awningMat);
+      aw1.position.set(b1X, 2.85, zDir * 1.8);
+
+      const shutter1 = new THREE.Mesh(sideShutterGeo, materials.shutterSteel);
+      shutter1.position.set(b1X, 1.25, b1Z - zDir * 2.72);
+      flank.add(b1, p1, aw1, shutter1);
+
+      // Upper windows facing crossroad (-zDir face) & facing main road (-sideSign face)
+      for (const floorY of [4.6, 7.5]) {
+        for (const xOff of [-2.0, 0, 2.0]) {
+          const win = new THREE.Mesh(sideWinGeo, materials.darkWindowGlass);
+          win.position.set(b1X + xOff, floorY, b1Z - zDir * 2.72);
+          flank.add(win);
+        }
+        for (const zOff of [-1.2, 1.2]) {
+          const endWin = new THREE.Mesh(sideEndWinGeo, materials.darkWindowGlass);
+          endWin.position.set(b1X - sideSign * 3.76, floorY, b1Z + zOff);
+          flank.add(endWin);
+        }
+      }
+
+      const b2X = sideSign * 29.0;
+      const b2Z = zDir * 4.9;
+      const b2 = new THREE.Mesh(
+        new THREE.BoxGeometry(8.5, 11.4, 5.6),
+        zDir === -1 ? facadeMatB : facadeMatA
+      );
+      b2.position.set(b2X, 5.7, b2Z);
+      b2.castShadow = true;
+
+      const p2 = new THREE.Mesh(sideParapetGeoB, trimMat);
+      p2.position.set(b2X, 11.66, b2Z);
+
+      const aw2 = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.16, 1.05), materials.getTintedStandard('#991B1B', 0.65, 0.1));
+      aw2.position.set(b2X, 2.85, zDir * 1.85);
+
+      const shutter2 = new THREE.Mesh(sideShutterGeo, materials.shutterSteel);
+      shutter2.position.set(b2X, 1.25, b2Z - zDir * 2.82);
+      flank.add(b2, p2, aw2, shutter2);
+
+      for (const floorY of [4.8, 7.6, 10.1]) {
+        for (const xOff of [-2.4, 0, 2.4]) {
+          const win = new THREE.Mesh(sideWinGeo, materials.darkWindowGlass);
+          win.position.set(b2X + xOff, floorY, b2Z - zDir * 2.82);
+          flank.add(win);
+        }
+      }
+    }
+    flank.visible = false;
+    midAnchor.add(flank);
+    return flank;
+  };
+  const sideCornerLeft = buildSideCornerFlank(-1);
+  const sideCornerRight = buildSideCornerFlank(1);
 
   return {
     group,
+    midAnchor,
     carriageway,
+    forkArmLeft,
+    forkArmRight,
+    forkLineLeft,
+    forkLineRight,
+    sideRoadLeft,
+    sideRoadRight,
+    sideDashLeft,
+    sideDashRight,
+    crosswalkMesh,
+    roundaboutRing,
+    asphaltPatch,
     nmvLeft,
     nmvRight,
     nmvLineLeft,
     nmvLineRight,
     dashLeft,
     dashRight,
+    dividerLeft,
+    dividerRight,
+    dividerShrubLeft,
+    dividerShrubRight,
     curbLeft,
     curbRight,
     shoulderLeft,
     shoulderRight,
+    drainLeft,
+    drainRight,
+    drainOpenSlit,
+    drainWarnGroup,
+    waterlogLeft,
+    waterlogRight,
     footpathLeft,
     footpathRight,
     skirtLeft,
@@ -193,9 +632,15 @@ export function createRoadSliceRig(materials: MaterialLibrary): RoadSliceRig {
     waterLeft,
     waterRight,
     waterUnderBridge,
+    haorRevetmentLeft,
+    haorRevetmentRight,
+    culvertGroup,
     bridgeRails,
     waterfrontRail,
     socialDetail,
+    vendorEncroachment,
+    sideCornerLeft,
+    sideCornerRight,
     lastSignature: '',
   };
 }
@@ -206,80 +651,346 @@ function pickRoadMaterial(
   materials: MaterialLibrary
 ): THREE.MeshStandardMaterial {
   if (surface === 'bamboo_bridge') return materials.bambooDeck;
+  if (surface === 'hbb_brick') return materials.hbbBrick;
+  if (surface === 'bfs_brick') return materials.bfsBrick;
+  if (surface === 'concrete' || surface === 'haor_embankment') return materials.concreteRoad;
   if (surface === 'brick_lane') return materials.brickLane;
   if (surface === 'wet_mud') return materials.wetMudRoad;
   if (surface === 'mud_road') return materials.mudRoad;
   return rainIntensity > 0.3 ? materials.wetAsphalt : materials.asphalt;
 }
 
+const _sp0: SpineSample = { s: 0, x: 0, y: 0, z: 0, headingRad: 0, tx: 0, tz: -1, nx: 1, nz: 0, kappa: 0 };
+const _sp1: SpineSample = { s: 0, x: 0, y: 0, z: 0, headingRad: 0, tx: 0, tz: -1, nx: 1, nz: 0, kappa: 0 };
+
 export function updateRoadSliceRig(
   slice: RoadSliceRig,
   gx: number,
   activeX: number,
   mapId: MapId,
-  materials: MaterialLibrary
+  materials: MaterialLibrary,
+  spine?: LocalSpineTable,
+  activeBranch?: ActiveBranchState | null
 ): void {
-  const y0 = computeHillProfileY(mapId, gx);
-  const y1 = computeHillProfileY(mapId, gx + 1);
-  const dy = y1 - y0;
+  if (spine) {
+    sampleLocalSpineAt(spine, gx, _sp0);
+    sampleLocalSpineAt(spine, gx + 1, _sp1);
+  } else {
+    const y0 = computeHillProfileY(mapId, gx);
+    const y1 = computeHillProfileY(mapId, gx + 1);
+    _sp0.x = 0; _sp0.y = y0; _sp0.z = -(gx - activeX) * TILE_WORLD_LEN;
+    _sp0.headingRad = 0; _sp0.nx = 1; _sp0.nz = 0;
+    _sp1.x = 0; _sp1.y = y1; _sp1.z = -(gx + 1 - activeX) * TILE_WORLD_LEN;
+    _sp1.headingRad = 0; _sp1.nx = 1; _sp1.nz = 0;
+  }
 
-  // Position slice center at gx + 0.5 and pitch along slope so hill segments weld seamlessly
-  slice.group.position.set(0, (y0 + y1) * 0.5, -(gx + 0.5 - activeX) * TILE_WORLD_LEN);
-  const slopeAngle = Math.atan2(dy, TILE_WORLD_LEN);
-  slice.group.rotation.x = slopeAngle;
-  const stretchZ = Math.hypot(TILE_WORLD_LEN, dy) / TILE_WORLD_LEN;
-  slice.group.scale.set(1, 1, stretchZ);
+  const dx1 = _sp1.x - _sp0.x;
+  const dy1 = _sp1.y - _sp0.y;
+  const dz1 = _sp1.z - _sp0.z;
+  const segLen = Math.hypot(dx1, dz1) || TILE_WORLD_LEN;
+  const slopeAngle = Math.atan2(dy1, segLen);
+  const midHeading = (_sp0.headingRad + _sp1.headingRad) * 0.5;
 
-  const sig = `${mapId}_${gx}`;
+  slice.group.position.set(_sp0.x, _sp0.y, _sp0.z);
+  slice.group.rotation.set(0, 0, 0);
+  slice.group.scale.set(1, 1, 1);
+
+  slice.midAnchor.position.set(dx1 * 0.5, dy1 * 0.5, dz1 * 0.5);
+  slice.midAnchor.rotation.set(slopeAngle, -midHeading, 0, 'YXZ');
+  slice.midAnchor.scale.set(1, 1, Math.hypot(segLen, dy1) / TILE_WORLD_LEN);
+
+  // Deform mitered vertices whenever gx, branch, or spline curvature frame shifts
+  const branchSig = activeBranch ? `${activeBranch.junctionId}_${activeBranch.arm}` : 'none';
+  const sig = `${mapId}_${gx}_${branchSig}_${_sp0.headingRad.toFixed(3)}_${_sp1.headingRad.toFixed(3)}`;
   if (slice.lastSignature === sig) return;
   slice.lastSignature = sig;
 
-  const sampleX = Math.max(0, gx);
-  const env: SampledEnvironment = sampleEnvironmentAt(mapId, sampleX);
-  const strip = sampleRoadStripAt(mapId, sampleX, env.roadScale);
+  const sampleX0 = Math.max(0, gx);
+  const sampleX1 = Math.max(0, gx + 1);
+  const env0: SampledEnvironment = sampleEnvironmentAt(mapId, sampleX0);
+  const env1: SampledEnvironment = sampleEnvironmentAt(mapId, sampleX1);
+  const wScale0 = sampleRoadWidthScaleAt(mapId, sampleX0, env0.roadScale, activeBranch);
+  const wScale1 = sampleRoadWidthScaleAt(mapId, sampleX1, env1.roadScale, activeBranch);
+  const strip0 = sampleRoadStripAt(mapId, sampleX0, wScale0);
+  const strip1 = sampleRoadStripAt(mapId, sampleX1, wScale1);
+
+  const effectiveSurface =
+    activeBranch?.roadSurfaceOverride &&
+    sampleX0 >= activeBranch.startX &&
+    sampleX0 <= activeBranch.endX
+      ? activeBranch.roadSurfaceOverride
+      : strip0.surface;
+
   const layout = resolveRoadZoneLayoutForBiome(
     mapId,
-    env.biome,
-    env.roadSurface,
-    env.isRural,
-    env.district.archTheme
+    env0.biome,
+    effectiveSurface,
+    env0.isRural,
+    env0.district.archTheme
   );
 
-  const isBridge = strip.surface === 'bamboo_bridge';
-  const roadHalfW = strip.roadEdge * LANE_WORLD_WIDTH;
-  const roadMat = pickRoadMaterial(strip.surface, env.rainIntensity, materials);
+  const isBridge = effectiveSurface === 'bamboo_bridge';
+  const isHaor = effectiveSurface === 'haor_embankment';
+  const isRural = mapId === 'sylhet' && env0.isRural;
+  const sliceCenterX = Math.max(0, gx + 0.5);
+  const sliceInter = !isBridge && !isHaor ? getIntersectionAt(mapId, sliceCenterX) : null;
+  const forkVisual0 = !isBridge && !isHaor ? findBranchForkVisualAt(mapId, sampleX0) : null;
+  const forkVisual1 = !isBridge && !isHaor ? findBranchForkVisualAt(mapId, sampleX1) : null;
+
+  const openLeftArm =
+    Boolean(sliceInter && sliceInter.arms.includes(-1)) ||
+    Boolean(forkVisual0?.def.leftArm && forkVisual0.forkProgress > 0.12);
+  const openRightArm =
+    Boolean(sliceInter && sliceInter.arms.includes(1)) ||
+    Boolean(forkVisual0?.def.rightArm && forkVisual0.forkProgress > 0.12);
+
+  const roadHalfW0 = strip0.roadEdge * LANE_WORLD_WIDTH;
+  const roadHalfW1 = strip1.roadEdge * LANE_WORLD_WIDTH;
+  const roadMat = pickRoadMaterial(effectiveSurface, env0.rainIntensity, materials);
+
+  const nx0 = _sp0.nx;
+  const nz0 = _sp0.nz;
+  const nx1 = _sp1.nx;
+  const nz1 = _sp1.nz;
 
   slice.carriageway.material = roadMat;
-  slice.carriageway.scale.set(roadHalfW * 2, 1, 1);
+  updateMiteredQuad(
+    slice.carriageway,
+    dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+    -roadHalfW0, roadHalfW0, -roadHalfW1, roadHalfW1, 0
+  );
 
-  const showDashes = strip.surface === 'asphalt' && (((gx % 2) + 2) % 2 === 0);
+  // Visible physical Y-fork branch roadways splitting smoothly left/right ahead of decision junctions
+  const updateForkArm = (
+    armMesh: THREE.Mesh,
+    lineMesh: THREE.Mesh,
+    sideSign: -1 | 1,
+    hasArm0: boolean,
+    prog0: number,
+    hasArm1: boolean,
+    prog1: number
+  ) => {
+    if (!hasArm0 && !hasArm1) {
+      armMesh.visible = false;
+      lineMesh.visible = false;
+      return;
+    }
+    const spread0 = sideSign * (roadHalfW0 + 1.1 + Math.pow(prog0, 1.25) * 4.2);
+    const spread1 = sideSign * (roadHalfW1 + 1.1 + Math.pow(prog1, 1.25) * 4.2);
+    const halfArmW = 2.15;
+    armMesh.visible = true;
+    armMesh.material = roadMat;
+    updateMiteredQuad(
+      armMesh,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      spread0 - halfArmW, spread0 + halfArmW,
+      spread1 - halfArmW, spread1 + halfArmW,
+      0.008
+    );
+    lineMesh.visible = true;
+    updateMiteredQuad(
+      lineMesh,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      spread0 - 0.08, spread0 + 0.08,
+      spread1 - 0.08, spread1 + 0.08,
+      0.018
+    );
+  };
+
+  updateForkArm(
+    slice.forkArmLeft,
+    slice.forkLineLeft,
+    -1,
+    Boolean(forkVisual0?.def.leftArm),
+    forkVisual0?.forkProgress ?? 0,
+    Boolean(forkVisual1?.def.leftArm),
+    forkVisual1?.forkProgress ?? 0
+  );
+  updateForkArm(
+    slice.forkArmRight,
+    slice.forkLineRight,
+    1,
+    Boolean(forkVisual0?.def.rightArm),
+    forkVisual0?.forkProgress ?? 0,
+    Boolean(forkVisual1?.def.rightArm),
+    forkVisual1?.forkProgress ?? 0
+  );
+
+  const showDashes =
+    !sliceInter &&
+    effectiveSurface === 'asphalt' &&
+    ROAD_TYPOLOGIES[env0.typology].hasCenterMarkings &&
+    (((gx % 2) + 2) % 2 === 0);
   slice.dashLeft.visible = showDashes;
   slice.dashRight.visible = showDashes;
-  slice.dashLeft.position.x = -0.5 * env.roadScale * LANE_WORLD_WIDTH;
-  slice.dashRight.position.x = 0.5 * env.roadScale * LANE_WORLD_WIDTH;
+  slice.dashLeft.position.x = -0.5 * wScale0 * LANE_WORLD_WIDTH;
+  slice.dashRight.position.x = 0.5 * wScale0 * LANE_WORLD_WIDTH;
 
-  // NMV lanes
-  if (strip.hasNmvLane && strip.nmvOuter !== null) {
-    const nmvW = Math.max(0.4, (strip.nmvOuter - strip.roadEdge) * LANE_WORLD_WIDTH);
-    const nmvCenter = (strip.roadEdge + strip.nmvOuter) * 0.5 * LANE_WORLD_WIDTH;
-    slice.nmvLeft.visible = true;
-    slice.nmvRight.visible = true;
+  const wxSlice = wrapGroundX(mapId, sliceCenterX);
+  const distFromInterCenter = sliceInter ? Math.abs(wxSlice - sliceInter.groundX) : 99;
+
+  const sideArmLeft = Boolean(sliceInter && sliceInter.arms.includes(-1));
+  const sideArmRight = Boolean(sliceInter && sliceInter.arms.includes(1));
+  slice.sideRoadLeft.visible = sideArmLeft;
+  slice.sideRoadRight.visible = sideArmRight;
+  if (sideArmLeft) {
+    slice.sideRoadLeft.material = roadMat;
+    slice.sideRoadLeft.position.x = -(roadHalfW0 + 27.0);
+  }
+  if (sideArmRight) {
+    slice.sideRoadRight.material = roadMat;
+    slice.sideRoadRight.position.x = roadHalfW0 + 27.0;
+  }
+
+  const isCenterInterSlice = sliceInter !== null && distFromInterCenter < 0.6;
+  slice.sideCornerLeft.visible =
+    isCenterInterSlice && sideArmLeft && sliceInter!.kind !== 'narrow_lane' && !isRural;
+  slice.sideCornerRight.visible =
+    isCenterInterSlice && sideArmRight && sliceInter!.kind !== 'narrow_lane' && !isRural;
+  if (slice.sideCornerLeft.visible && sliceInter) {
+    const zSpan = sliceInter.halfSpanX * TILE_WORLD_LEN;
+    slice.sideCornerLeft.children[0].position.z = -(zSpan + 1.1);
+    slice.sideCornerLeft.children[1].position.z = -(zSpan + 4.8);
+    slice.sideCornerLeft.children[2].position.z = -(zSpan + 1.8);
+    slice.sideCornerLeft.children[3].position.z = -(zSpan + 4.9);
+    slice.sideCornerLeft.children[4].position.z = zSpan + 1.1;
+    slice.sideCornerLeft.children[5].position.z = zSpan + 4.8;
+    slice.sideCornerLeft.children[6].position.z = zSpan + 1.8;
+    slice.sideCornerLeft.children[7].position.z = zSpan + 4.9;
+  }
+  if (slice.sideCornerRight.visible && sliceInter) {
+    const zSpan = sliceInter.halfSpanX * TILE_WORLD_LEN;
+    slice.sideCornerRight.children[0].position.z = -(zSpan + 1.1);
+    slice.sideCornerRight.children[1].position.z = -(zSpan + 4.8);
+    slice.sideCornerRight.children[2].position.z = -(zSpan + 1.8);
+    slice.sideCornerRight.children[3].position.z = -(zSpan + 4.9);
+    slice.sideCornerRight.children[4].position.z = zSpan + 1.1;
+    slice.sideCornerRight.children[5].position.z = zSpan + 4.8;
+    slice.sideCornerRight.children[6].position.z = zSpan + 1.8;
+    slice.sideCornerRight.children[7].position.z = zSpan + 4.9;
+  }
+
+  const showSideDash =
+    sliceInter !== null &&
+    sliceInter.kind !== 'narrow_lane' &&
+    effectiveSurface === 'asphalt' &&
+    distFromInterCenter < 0.6;
+  slice.sideDashLeft.visible = showSideDash && sideArmLeft;
+  slice.sideDashRight.visible = showSideDash && sideArmRight;
+  if (slice.sideDashLeft.visible) slice.sideDashLeft.position.x = -(roadHalfW0 + 5.8);
+  if (slice.sideDashRight.visible) slice.sideDashRight.position.x = roadHalfW0 + 5.8;
+
+  const showCrosswalk =
+    sliceInter !== null &&
+    sliceInter.hasCrosswalk &&
+    distFromInterCenter >= Math.max(0.9, sliceInter.halfSpanX - 0.85);
+  slice.crosswalkMesh.visible = showCrosswalk;
+  if (showCrosswalk) {
+    slice.crosswalkMesh.scale.set(roadHalfW0 * 1.92, 1, 1);
+  }
+
+  slice.roundaboutRing.visible =
+    sliceInter !== null && sliceInter.isRoundabout && distFromInterCenter < 0.75;
+
+  const showPatch =
+    !isBridge &&
+    !isHaor &&
+    !sliceInter &&
+    effectiveSurface === 'asphalt' &&
+    ROAD_TYPOLOGIES[env0.typology].hasDamagePatches &&
+    ((((gx % 5) + 5) % 5 === 2) || (((gx % 7) + 7) % 7 === 3) || (((gx % 11) + 11) % 11 === 8));
+  slice.asphaltPatch.visible = showPatch;
+  if (showPatch) {
+    const laneJitter = (((gx % 3) + 3) % 3 - 1) * 1.45;
+    slice.asphaltPatch.position.x = laneJitter;
+    slice.asphaltPatch.rotation.z = (gx % 5) * 0.45;
+    const pScale = 1.2 + (Math.abs(gx) % 3) * 0.34;
+    slice.asphaltPatch.scale.set(pScale, pScale, 1);
+  }
+
+  // NMV lanes (mitered curved ribbons)
+  if (strip0.hasNmvLane && strip0.nmvOuter !== null) {
+    const nmvOut0 = strip0.nmvOuter * LANE_WORLD_WIDTH;
+    const nmvOut1 = (strip1.nmvOuter ?? strip1.roadEdge + 0.52) * LANE_WORLD_WIDTH;
+    slice.nmvLeft.visible = !openLeftArm;
+    slice.nmvRight.visible = !openRightArm;
     slice.nmvLeft.material = roadMat;
     slice.nmvRight.material = roadMat;
-    slice.nmvLeft.scale.set(nmvW, 1, 1);
-    slice.nmvRight.scale.set(nmvW, 1, 1);
-    slice.nmvLeft.position.x = -nmvCenter;
-    slice.nmvRight.position.x = nmvCenter;
+    if (slice.nmvLeft.visible) {
+      updateMiteredQuad(
+        slice.nmvLeft,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        -nmvOut0, -roadHalfW0, -nmvOut1, -roadHalfW1, 0.004
+      );
+    }
+    if (slice.nmvRight.visible) {
+      updateMiteredQuad(
+        slice.nmvRight,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        roadHalfW0, nmvOut0, roadHalfW1, nmvOut1, 0.004
+      );
+    }
 
-    slice.nmvLineLeft.visible = true;
-    slice.nmvLineRight.visible = true;
-    slice.nmvLineLeft.position.x = -roadHalfW;
-    slice.nmvLineRight.position.x = roadHalfW;
+    slice.nmvLineLeft.visible = !sliceInter && !openLeftArm;
+    slice.nmvLineRight.visible = !sliceInter && !openRightArm;
+    if (slice.nmvLineLeft.visible) {
+      updateMiteredQuad(
+        slice.nmvLineLeft,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        -roadHalfW0 - 0.055, -roadHalfW0 + 0.055,
+        -roadHalfW1 - 0.055, -roadHalfW1 + 0.055, 0.012
+      );
+    }
+    if (slice.nmvLineRight.visible) {
+      updateMiteredQuad(
+        slice.nmvLineRight,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        roadHalfW0 - 0.055, roadHalfW0 + 0.055,
+        roadHalfW1 - 0.055, roadHalfW1 + 0.055, 0.012
+      );
+    }
   } else {
     slice.nmvLeft.visible = false;
     slice.nmvRight.visible = false;
     slice.nmvLineLeft.visible = false;
     slice.nmvLineRight.visible = false;
+  }
+
+  // Raised concrete dividers strictly between carriageway and NMV lane
+  const isEvenTile = (((gx % 2) + 2) % 2) === 0;
+  const showDivider = !isBridge && !isHaor && !sliceInter && env0.hasCenterDivider && strip0.hasNmvLane;
+  slice.dividerLeft.visible = showDivider && !openLeftArm;
+  slice.dividerRight.visible = showDivider && !openRightArm;
+  if (showDivider) {
+    const divMat = isEvenTile ? materials.darkSteel : materials.curbWhite;
+    if (slice.dividerLeft.visible) {
+      slice.dividerLeft.material = divMat;
+      updateMiteredPrism(
+        slice.dividerLeft,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        -(roadHalfW0 + 0.16), -(roadHalfW0 - 0.08),
+        -(roadHalfW1 + 0.16), -(roadHalfW1 - 0.08),
+        0, 0.24
+      );
+    }
+    if (slice.dividerRight.visible) {
+      slice.dividerRight.material = divMat;
+      updateMiteredPrism(
+        slice.dividerRight,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        roadHalfW0 - 0.08, roadHalfW0 + 0.16,
+        roadHalfW1 - 0.08, roadHalfW1 + 0.16,
+        0, 0.24
+      );
+    }
+    const showShrub = (((gx % 3) + 3) % 3) === 1;
+    slice.dividerShrubLeft.visible = showShrub && !openLeftArm;
+    slice.dividerShrubRight.visible = showShrub && !openRightArm;
+    slice.dividerShrubLeft.position.x = -(roadHalfW0 + 0.04);
+    slice.dividerShrubRight.position.x = roadHalfW0 + 0.04;
+  } else {
+    slice.dividerShrubLeft.visible = false;
+    slice.dividerShrubRight.visible = false;
   }
 
   const ruralSkirtMat = materials.getTintedStandard('#55873F', 0.94, 0.0);
@@ -289,108 +1000,324 @@ export function updateRoadSliceRig(
   slice.bridgeRails.visible = isBridge;
   slice.waterUnderBridge.visible = isBridge;
   if (isBridge) {
-    slice.waterUnderBridge.scale.set(28, 1, 1);
+    updateMiteredQuad(
+      slice.waterUnderBridge,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      -14, 14, -14, 14, -1.65
+    );
     slice.curbLeft.visible = false;
     slice.curbRight.visible = false;
     slice.shoulderLeft.visible = false;
     slice.shoulderRight.visible = false;
+    slice.drainLeft.visible = false;
+    slice.drainRight.visible = false;
+    slice.drainOpenSlit.visible = false;
+    slice.drainWarnGroup.visible = false;
+    slice.waterlogLeft.visible = false;
+    slice.waterlogRight.visible = false;
     slice.footpathLeft.visible = false;
     slice.footpathRight.visible = false;
     slice.waterLeft.visible = false;
     slice.waterRight.visible = false;
+    slice.haorRevetmentLeft.visible = false;
+    slice.haorRevetmentRight.visible = false;
+    slice.culvertGroup.visible = false;
     slice.waterfrontRail.visible = false;
     slice.skirtLeft.visible = true;
     slice.skirtRight.visible = true;
     slice.skirtLeft.material = ruralSkirtMat;
     slice.skirtRight.material = ruralSkirtMat;
-    slice.skirtLeft.scale.set(36, 1, 1);
-    slice.skirtRight.scale.set(36, 1, 1);
-    slice.skirtLeft.position.x = -29;
-    slice.skirtRight.position.x = 29;
+    updateMiteredQuad(
+      slice.skirtLeft,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      -47, -11, -47, -11, -0.02
+    );
+    updateMiteredQuad(
+      slice.skirtRight,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      11, 47, 11, 47, -0.02
+    );
     slice.socialDetail.visible = false;
+    slice.vendorEncroachment.visible = false;
+    slice.sideCornerLeft.visible = false;
+    slice.sideCornerRight.visible = false;
     return;
   }
 
-  // Curbs (alternating red/white or teal/white)
-  const isEvenTile = (((gx % 2) + 2) % 2) === 0;
+  const isDirtRural =
+    effectiveSurface === 'mud_road' || effectiveSurface === 'wet_mud';
+
+  const curbIn0 = strip0.curbInner * LANE_WORLD_WIDTH;
+  const curbOut0 = strip0.curbOuter * LANE_WORLD_WIDTH;
+  const curbIn1 = strip1.curbInner * LANE_WORLD_WIDTH;
+  const curbOut1 = strip1.curbOuter * LANE_WORLD_WIDTH;
+
   const curbAccent = mapId === 'dhaka' ? materials.curbRed : materials.curbTeal;
-  const curbMat = isEvenTile ? curbAccent : materials.curbWhite;
-  const curbW = Math.max(0.24, (strip.curbOuter - strip.curbInner) * LANE_WORLD_WIDTH);
-  const curbCenter = (strip.curbInner + strip.curbOuter) * 0.5 * LANE_WORLD_WIDTH;
-  slice.curbLeft.visible = true;
-  slice.curbRight.visible = true;
-  slice.curbLeft.material = curbMat;
-  slice.curbRight.material = curbMat;
-  slice.curbLeft.scale.set(curbW, 1, 1);
-  slice.curbRight.scale.set(curbW, 1, 1);
-  slice.curbLeft.position.x = -curbCenter;
-  slice.curbRight.position.x = curbCenter;
+  const curbMat = isHaor
+    ? materials.concretePole
+    : isEvenTile
+      ? curbAccent
+      : materials.curbWhite;
+  const brokenCurbGap =
+    !isRural &&
+    !isHaor &&
+    !sliceInter &&
+    ROAD_TYPOLOGIES[env0.typology].hasDamagePatches &&
+    (((gx % 19) + 19) % 19 === 7);
+  slice.curbLeft.visible = !isDirtRural && !openLeftArm && !(brokenCurbGap && gx % 2 === 0);
+  slice.curbRight.visible = !isDirtRural && !openRightArm && !(brokenCurbGap && gx % 2 !== 0);
+  if (!isDirtRural) {
+    if (slice.curbLeft.visible) {
+      slice.curbLeft.material = curbMat;
+      updateMiteredPrism(
+        slice.curbLeft,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        -curbOut0, -curbIn0, -curbOut1, -curbIn1, 0, 0.14
+      );
+    }
+    if (slice.curbRight.visible) {
+      slice.curbRight.material = curbMat;
+      updateMiteredPrism(
+        slice.curbRight,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        curbIn0, curbOut0, curbIn1, curbOut1, 0, 0.14
+      );
+    }
+  }
 
-  // Shoulder
-  const shW = Math.max(0.25, (strip.shoulderOuter - strip.curbOuter) * LANE_WORLD_WIDTH);
-  const shCenter = (strip.curbOuter + strip.shoulderOuter) * 0.5 * LANE_WORLD_WIDTH;
-  slice.shoulderLeft.visible = true;
-  slice.shoulderRight.visible = true;
-  slice.shoulderLeft.scale.set(shW, 1, 1);
-  slice.shoulderRight.scale.set(shW, 1, 1);
-  slice.shoulderLeft.position.x = -shCenter;
-  slice.shoulderRight.position.x = shCenter;
+  const shOut0 = strip0.shoulderOuter * LANE_WORLD_WIDTH;
+  const shOut1 = strip1.shoulderOuter * LANE_WORLD_WIDTH;
+  const shCenter0 = (curbOut0 + shOut0) * 0.5;
+  slice.shoulderLeft.visible = !openLeftArm;
+  slice.shoulderRight.visible = !openRightArm;
+  slice.shoulderLeft.material = isDirtRural ? materials.grassGreen : materials.shoulderEarth;
+  slice.shoulderRight.material = isDirtRural ? materials.grassGreen : materials.shoulderEarth;
+  if (slice.shoulderLeft.visible) {
+    updateMiteredQuad(
+      slice.shoulderLeft,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      -shOut0, -curbOut0, -shOut1, -curbOut1, 0.02
+    );
+  }
+  if (slice.shoulderRight.visible) {
+    updateMiteredQuad(
+      slice.shoulderRight,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      curbOut0, shOut0, curbOut1, shOut1, 0.02
+    );
+  }
 
-  // Footpath
-  const fpW = Math.max(0.6, (strip.walkOuter - strip.shoulderOuter) * LANE_WORLD_WIDTH);
-  const fpCenter = (strip.shoulderOuter + strip.walkOuter) * 0.5 * LANE_WORLD_WIDTH;
-  slice.footpathLeft.visible = true;
-  slice.footpathRight.visible = true;
-  slice.footpathLeft.scale.set(fpW, 1, 1);
-  slice.footpathRight.scale.set(fpW, 1, 1);
-  slice.footpathLeft.position.x = -fpCenter;
-  slice.footpathRight.position.x = fpCenter;
+  // Urban concrete drains
+  if (env0.hasOpenDrain && !isHaor && !sliceInter && !openLeftArm && !openRightArm) {
+    const missingRightSlab = (((gx % 11) + 11) % 11) === 4;
+    slice.drainLeft.visible = true;
+    updateMiteredPrism(
+      slice.drainLeft,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      -(shCenter0 + 0.23), -(shCenter0 - 0.23),
+      -(shCenter0 + 0.23), -(shCenter0 - 0.23),
+      0.01, 0.09
+    );
+    slice.drainRight.visible = !missingRightSlab;
+    if (!missingRightSlab) {
+      updateMiteredPrism(
+        slice.drainRight,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        shCenter0 - 0.23, shCenter0 + 0.23,
+        shCenter0 - 0.23, shCenter0 + 0.23,
+        0.01, 0.09
+      );
+    }
+    slice.drainOpenSlit.visible = missingRightSlab;
+    if (missingRightSlab) {
+      updateMiteredQuad(
+        slice.drainOpenSlit,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        shCenter0 - 0.22, shCenter0 + 0.22,
+        shCenter0 - 0.22, shCenter0 + 0.22,
+        0.015
+      );
+    }
+    slice.drainWarnGroup.visible = missingRightSlab;
+    slice.drainWarnGroup.position.set(shCenter0 + 0.16, 0.04, 0.4);
+  } else {
+    slice.drainLeft.visible = false;
+    slice.drainRight.visible = false;
+    slice.drainOpenSlit.visible = false;
+    slice.drainWarnGroup.visible = false;
+  }
 
-  // Waterfront right-side open river/coastal ghats vs solid terrain skirt
-  const slotIdx = Math.floor(sampleX / BUILDING_DEPTH_X);
-  const isRural = mapId === 'sylhet' && env.isRural;
+  // Localized roadside waterlogging
+  if (env0.hasWaterlogging && !isHaor && !sliceInter) {
+    const curbCenter0 = (curbIn0 + curbOut0) * 0.5;
+    const gutterX = Math.max(roadHalfW0 + 0.35, curbCenter0 - 0.55);
+    slice.waterlogLeft.visible = gx % 2 === 0 && !openLeftArm;
+    slice.waterlogRight.visible = gx % 2 === 1 && !openRightArm;
+    if (slice.waterlogLeft.visible) {
+      updateMiteredQuad(
+        slice.waterlogLeft,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        -(gutterX + 0.58), -(gutterX - 0.58),
+        -(gutterX + 0.58), -(gutterX - 0.58),
+        0.016
+      );
+    }
+    if (slice.waterlogRight.visible) {
+      updateMiteredQuad(
+        slice.waterlogRight,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        gutterX - 0.58, gutterX + 0.58,
+        gutterX - 0.58, gutterX + 0.58,
+        0.016
+      );
+    }
+  } else {
+    slice.waterlogLeft.visible = false;
+    slice.waterlogRight.visible = false;
+  }
+
+  // Footpath (mitered raised slab)
+  const walkOut0 = strip0.walkOuter * LANE_WORLD_WIDTH;
+  const walkOut1 = strip1.walkOuter * LANE_WORLD_WIDTH;
+  const fpMat = isDirtRural ? ruralSkirtMat : materials.footpath;
+  slice.footpathLeft.visible = !openLeftArm;
+  slice.footpathRight.visible = !openRightArm;
+  if (slice.footpathLeft.visible) {
+    slice.footpathLeft.material = fpMat;
+    updateMiteredPrism(
+      slice.footpathLeft,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      -walkOut0, -shOut0, -walkOut1, -shOut1, 0, 0.14
+    );
+  }
+  if (slice.footpathRight.visible) {
+    slice.footpathRight.material = fpMat;
+    updateMiteredPrism(
+      slice.footpathRight,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      shOut0, walkOut0, shOut1, walkOut1, 0, 0.14
+    );
+  }
+
+  const slotIdx = Math.floor(sampleX0 / BUILDING_DEPTH_X);
   const rightSlotRole = resolveSlotArrangementRole(
     mapId,
     slotIdx,
     1,
-    env.biome,
-    env.district.archTheme,
+    env0.biome,
+    env0.district.archTheme,
     isRural
   );
   const isRightWaterfront = rightSlotRole === 'waterfront_ghat' && layout.waterInner !== null;
 
-  const outerStart = strip.walkOuter * LANE_WORLD_WIDTH;
-  const skirtMat = isRural || env.biome === 'tea_valley' ? ruralSkirtMat : urbanSkirtMat;
-  slice.skirtLeft.visible = true;
-  slice.skirtLeft.material = skirtMat;
-  slice.skirtLeft.scale.set(44, 1, 1);
-  slice.skirtLeft.position.x = -(outerStart + 22);
-  slice.waterLeft.visible = false;
+  const skirtMat = isRural || env0.biome === 'tea_valley' ? ruralSkirtMat : urbanSkirtMat;
 
-  if (isRightWaterfront) {
-    slice.waterRight.visible = true;
-    slice.waterRight.scale.set(120, 1, 1);
-    slice.waterRight.position.x = outerStart + 60;
+  if (isHaor) {
+    slice.skirtLeft.visible = false;
     slice.skirtRight.visible = false;
-    slice.waterfrontRail.visible = true;
-    slice.waterfrontRail.position.set(outerStart + 0.08, 0.14, 0);
-  } else {
-    slice.waterRight.visible = false;
+    slice.waterLeft.visible = true;
+    slice.waterRight.visible = true;
+    updateMiteredQuad(
+      slice.waterLeft,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      -(walkOut0 + 120.5), -(walkOut0 + 0.5),
+      -(walkOut1 + 120.5), -(walkOut1 + 0.5),
+      -0.45
+    );
+    updateMiteredQuad(
+      slice.waterRight,
+      dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+      walkOut0 + 0.5, walkOut0 + 120.5,
+      walkOut1 + 0.5, walkOut1 + 120.5,
+      -0.45
+    );
+    slice.haorRevetmentLeft.visible = true;
+    slice.haorRevetmentRight.visible = true;
+    slice.haorRevetmentLeft.position.x = -(walkOut0 + 0.52);
+    slice.haorRevetmentRight.position.x = walkOut0 + 0.52;
     slice.waterfrontRail.visible = false;
-    slice.skirtRight.visible = true;
-    slice.skirtRight.material = skirtMat;
-    slice.skirtRight.scale.set(44, 1, 1);
-    slice.skirtRight.position.x = outerStart + 22;
+    slice.culvertGroup.visible = false;
+  } else {
+    slice.haorRevetmentLeft.visible = false;
+    slice.haorRevetmentRight.visible = false;
+    slice.skirtLeft.visible = !openLeftArm;
+    if (slice.skirtLeft.visible) {
+      slice.skirtLeft.material = skirtMat;
+      updateMiteredQuad(
+        slice.skirtLeft,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        -(walkOut0 + 44), -walkOut0,
+        -(walkOut1 + 44), -walkOut1,
+        -0.02
+      );
+    }
+    slice.waterLeft.visible = false;
+
+    if (isRightWaterfront && !openRightArm) {
+      slice.waterRight.visible = true;
+      updateMiteredQuad(
+        slice.waterRight,
+        dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+        walkOut0, walkOut0 + 120,
+        walkOut1, walkOut1 + 120,
+        -0.45
+      );
+      slice.skirtRight.visible = false;
+      slice.waterfrontRail.visible = true;
+      slice.waterfrontRail.position.set(walkOut0 + 0.08, 0.14, 0);
+    } else {
+      slice.waterRight.visible = false;
+      slice.waterfrontRail.visible = false;
+      slice.skirtRight.visible = !openRightArm;
+      if (slice.skirtRight.visible) {
+        slice.skirtRight.material = skirtMat;
+        updateMiteredQuad(
+          slice.skirtRight,
+          dx1, dy1, dz1, nx0, nz0, nx1, nz1,
+          walkOut0, walkOut0 + 44,
+          walkOut1, walkOut1 + 44,
+          -0.02
+        );
+      }
+    }
+
+    slice.culvertGroup.visible = env0.isChharaCulvert;
+    if (env0.isChharaCulvert) {
+      slice.culvertGroup.children[0].position.x = -(walkOut0 + 0.12);
+      slice.culvertGroup.children[1].position.x = walkOut0 + 0.12;
+    }
   }
 
-  // Realistic urban shoulder detail (brick stack / sand pile in commercial/construction shoulders, never on footpath)
   const showShoulderBricks =
     !isRural &&
-    (env.district.archTheme === 'commercial' || env.district.archTheme === 'flyover') &&
-    (((gx % 17) + 17) % 17 === 7);
+    !isHaor &&
+    !sliceInter &&
+    !openRightArm &&
+    (env0.district.archTheme === 'commercial' ||
+      env0.district.archTheme === 'flyover' ||
+      env0.district.archTheme === 'old_town') &&
+    ((((gx % 17) + 17) % 17 === 7) || (((gx % 13) + 13) % 13 === 11));
   slice.socialDetail.visible = showShoulderBricks;
   if (showShoulderBricks) {
-    slice.socialDetail.position.set(shCenter, 0.02, 0);
+    const brickSide = (((gx % 2) + 2) % 2 === 0 ? 1 : -1);
+    slice.socialDetail.position.set(brickSide * shCenter0, 0.02, 0);
+  }
+
+  const showEncroachment =
+    !isRural &&
+    !isHaor &&
+    !sliceInter &&
+    !isRightWaterfront &&
+    !openLeftArm &&
+    !openRightArm &&
+    (env0.district.archTheme === 'old_town' ||
+      env0.district.archTheme === 'bazaar' ||
+      env0.district.archTheme === 'commercial') &&
+    ((((gx % 7) + 7) % 7 === 3) || (((gx % 13) + 13) % 13 === 5));
+  slice.vendorEncroachment.visible = showEncroachment;
+  if (showEncroachment) {
+    const encSide = (((gx % 26) + 26) % 26) < 13 ? -1 : 1;
+    slice.vendorEncroachment.position.set(encSide * (walkOut0 - 0.22), 0.14, 0);
   }
 }
 
@@ -408,6 +1335,136 @@ function buildSignPlane(
   return new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
 }
 
+function addBusinessMicroProps(
+  group: THREE.Group,
+  shop: ShopIdentity,
+  materials: MaterialLibrary,
+  textures: ProceduralTextureSet,
+  zCenter = 0
+): void {
+  const bType = shop.businessType;
+  if (bType === 'tea_eatery') {
+    const bench = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.34, 1.35),
+      materials.woodTimber
+    );
+    bench.position.set(-0.28, 0.17, zCenter - 1.15);
+    bench.castShadow = true;
+    const stool1 = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.17, 0.34, 8),
+      materials.getTintedStandard('#DC2626', 0.45, 0.05)
+    );
+    stool1.position.set(-0.26, 0.17, zCenter + 1.1);
+    const stool2 = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.17, 0.34, 8),
+      materials.getTintedStandard('#1D4ED8', 0.45, 0.05)
+    );
+    stool2.position.set(-0.24, 0.17, zCenter + 1.55);
+    const kettleCounter = new THREE.Mesh(
+      new THREE.BoxGeometry(0.38, 0.78, 0.65),
+      materials.woodTimber
+    );
+    kettleCounter.position.set(-0.22, 0.39, zCenter + 0.35);
+    const kettle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.14, 0.22, 10),
+      materials.chromeMetal
+    );
+    kettle.position.set(-0.22, 0.89, zCenter + 0.35);
+    group.add(bench, stool1, stool2, kettleCounter, kettle);
+  } else if (bType === 'general_local') {
+    for (const [bz, col] of [[zCenter - 1.15, '#D97706'], [zCenter + 1.1, '#16A34A']] as const) {
+      const basket = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24, 0.16, 0.28, 8),
+        materials.bambooFence
+      );
+      basket.position.set(-0.24, 0.14, bz);
+      const pile = new THREE.Mesh(
+        new THREE.SphereGeometry(0.2, 7, 6),
+        materials.getTintedStandard(col, 0.8, 0.02)
+      );
+      pile.scale.y = 0.65;
+      pile.position.set(-0.24, 0.28, bz);
+      group.add(basket, pile);
+    }
+    const sack = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.24, 0.56, 9),
+      materials.getTintedStandard('#FFFFFF', 0.9, 0.02, textures.juteAlbedo)
+    );
+    sack.position.set(-0.24, 0.28, zCenter + 1.65);
+    group.add(sack);
+  } else if (bType === 'fashion_craft') {
+    const rod = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.02, 0.02, 1.85, 6),
+      materials.chromeMetal
+    );
+    rod.rotation.x = Math.PI * 0.5;
+    rod.position.set(-0.28, 2.24, zCenter);
+    group.add(rod);
+    const cloths = ['#E11D48', '#F59E0B', '#0D9488', '#7C3AED'];
+    for (let i = 0; i < cloths.length; i++) {
+      const drape = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.92, 0.32),
+        materials.getTintedStandard(cloths[i], 0.85, 0.02)
+      );
+      drape.position.set(-0.28, 1.78, zCenter - 0.65 + i * 0.42);
+      group.add(drape);
+    }
+  } else if (bType === 'pharmacy_care') {
+    const crossV = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.54, 0.18),
+      materials.getTintedStandard('#10B981', 0.35, 0.1)
+    );
+    crossV.position.set(-0.26, 2.05, zCenter + 2.2);
+    const crossH = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.18, 0.54),
+      materials.getTintedStandard('#10B981', 0.35, 0.1)
+    );
+    crossH.position.set(-0.26, 2.05, zCenter + 2.2);
+    group.add(crossV, crossH);
+  } else if (bType === 'bookshop_stationery') {
+    const rack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 1.15, 1.55),
+      materials.woodTimber
+    );
+    rack.position.set(-0.22, 0.58, zCenter - 0.85);
+    group.add(rack);
+    const bookColors = ['#DC2626', '#2563EB', '#F59E0B', '#059669'];
+    for (let b = 0; b < 4; b++) {
+      const bookRow = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.24, 0.28),
+        materials.getTintedStandard(bookColors[b], 0.72, 0.02)
+      );
+      bookRow.position.set(-0.36, 0.82, zCenter - 1.35 + b * 0.34);
+      group.add(bookRow);
+    }
+  } else if (bType === 'bakery_sweets') {
+    const vitrine = new THREE.Mesh(
+      new THREE.BoxGeometry(0.4, 1.08, 1.6),
+      materials.warmLampGlow
+    );
+    vitrine.position.set(-0.22, 0.6, zCenter);
+    group.add(vitrine);
+  }
+}
+
+function addRooftopWaterTankAndKiteStrings(
+  group: THREE.Group,
+  totalH: number,
+  materials: MaterialLibrary,
+  hasTank: boolean,
+  zOffset = -1.2,
+  xOffset = 1.8
+): void {
+  if (!hasTank) return;
+  const tank = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.52, 0.56, 1.18, 12),
+    materials.getTintedStandard('#141619', 0.45, 0.15)
+  );
+  tank.position.set(xOffset, totalH + 0.59, zOffset);
+  tank.castShadow = true;
+  group.add(tank);
+}
+
 function buildShopBuildingGroup(
   prop: PropEntity,
   materials: MaterialLibrary,
@@ -416,8 +1473,8 @@ function buildShopBuildingGroup(
   const group = new THREE.Group();
   const shop: ShopIdentity | undefined = prop.shop;
   const stories = shop?.appearance.stories ?? (prop.archTheme === 'commercial' ? 4 : 3);
-  const widthX = 5.1; // lateral depth away from street
-  const lengthZ = 7.1; // longitudinal width along street (matches ~2.46 tiles * 3m minus narrow seam)
+  const widthX = 5.1;
+  const lengthZ = 7.1;
   const floorH = 3.15;
   const totalH = stories * floorH + 0.55;
 
@@ -425,107 +1482,599 @@ function buildShopBuildingGroup(
   const trimHex = shop?.appearance.trimColor ?? '#C84B31';
   const awningHex = shop?.appearance.awningColor ?? '#059669';
   const isHall = prop.kind === 'UNIVERSITY_HALL' || shop?.appearance.isUniversityHall;
+  const slotIdx = shop?.slotIndex ?? prop.variant;
+  const archTheme = prop.archTheme ?? 'bazaar';
+  const districtId = prop.districtId ?? shop?.districtId ?? '';
 
-  const wallMat = isHall
-    ? materials.brickWall
-    : materials.getTintedStandard(wallHex, 0.86, 0.02);
   const trimMat = materials.getTintedStandard(trimHex, 0.78, 0.05);
   const awningMat = materials.getTintedStandard(awningHex, 0.52, 0.25, textures.tinRoofAlbedo);
 
-  // Main facade block: positioned so street-facing inner edge is at local x = 0, extending outward along +x
-  // Caller mirrors/rotates by side (-1 or +1)
-  const body = new THREE.Mesh(new THREE.BoxGeometry(widthX, totalH, lengthZ), wallMat);
-  body.position.set(widthX * 0.5, totalH * 0.5, 0);
+  // =========================================================================
+  // STYLE 1: DHAKA BOULEVARD MASJID OR RESIDENTIAL COMPOUND GATE (Dhanmondi / Uttara)
+  // =========================================================================
+  if (archTheme === 'boulevard' && Math.abs(slotIdx) % 11 === 5) {
+    const masjidCream = materials.getTintedStandard('#FAF6EE', 0.85, 0.02);
+    const masjidGreen = materials.getTintedStandard('#047857', 0.65, 0.06);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(widthX, 9.2, lengthZ), masjidCream);
+    body.position.set(widthX * 0.5, 4.6, 0);
+    body.castShadow = true;
+    group.add(body);
+
+    const portal = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.6, 3.2), masjidGreen);
+    portal.position.set(-0.08, 1.8, 0);
+    const portalArch = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 1.15, 0.5, 14, 1, false, 0, Math.PI),
+      masjidCream
+    );
+    portalArch.rotation.z = Math.PI * 0.5;
+    portalArch.position.set(-0.06, 3.55, 0);
+    group.add(portal, portalArch);
+
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(1.65, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      masjidGreen
+    );
+    dome.position.set(1.8, 9.2, 0);
+    const domeSpire = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, 0.08, 0.85, 8),
+      materials.nmvGoldLine
+    );
+    domeSpire.position.set(1.8, 11.2, 0);
+
+    const minar = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.48, 13.4, 10), masjidCream);
+    minar.position.set(0.55, 6.7, -2.6);
+    const minarCap = new THREE.Mesh(new THREE.ConeGeometry(0.48, 1.25, 10), masjidGreen);
+    minarCap.position.set(0.55, 14.0, -2.6);
+    group.add(dome, domeSpire, minar, minarCap);
+    return group;
+  }
+
+  if (archTheme === 'boulevard' && Math.abs(slotIdx) % 4 === 2) {
+    // Residential boundary wall + wrought-iron sliding gate + recessed apartment block
+    const aptH = Math.max(10.5, totalH);
+    const aptMat = materials.getTintedStandard(wallHex, 0.84, 0.03);
+    const aptBody = new THREE.Mesh(new THREE.BoxGeometry(widthX - 1.4, aptH, lengthZ), aptMat);
+    aptBody.position.set(1.6 + (widthX - 1.4) * 0.5, aptH * 0.5, 0);
+    aptBody.castShadow = true;
+    group.add(aptBody);
+
+    for (let fl = 1; fl < Math.max(3, stories); fl++) {
+      const fy = fl * floorH + 1.4;
+      for (const wz of [-1.8, 0, 1.8]) {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.2, 1.1), materials.darkWindowGlass);
+        win.position.set(1.58, fy, wz);
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.72, 1.35), materials.wroughtIronGrille);
+        rail.position.set(1.36, fy - 0.35, wz);
+        group.add(win, rail);
+      }
+    }
+
+    const wallMat = materials.getTintedStandard('#E7DEC8', 0.88, 0.02);
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.05, 2.2), wallMat);
+    leftWall.position.set(0.16, 1.02, -2.42);
+    const rightWall = leftWall.clone();
+    rightWall.position.z = 2.42;
+
+    const copingL = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 2.24), trimMat);
+    copingL.position.set(0.16, 2.08, -2.42);
+    const copingR = copingL.clone();
+    copingR.position.z = 2.42;
+
+    const gateLeaves = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 1.85, 2.58),
+      materials.wroughtIronGrille
+    );
+    gateLeaves.position.set(0.14, 0.96, 0);
+
+    const bougainvillea = new THREE.Mesh(
+      new THREE.SphereGeometry(0.55, 8, 6),
+      materials.foliageEmerald
+    );
+    bougainvillea.scale.set(0.8, 0.7, 1.6);
+    bougainvillea.position.set(0.24, 2.25, -2.35);
+    const blossom = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 7, 5),
+      materials.getTintedStandard('#DB2777', 0.75, 0)
+    );
+    blossom.position.set(0.18, 2.45, -2.25);
+
+    group.add(leftWall, rightWall, copingL, copingR, gateLeaves, bougainvillea, blossom);
+    addRooftopWaterTankAndKiteStrings(group, aptH, materials, true, -1.2, 2.8);
+    return group;
+  }
+
+  // =========================================================================
+  // STYLE 2: OLD DHAKA & SADARGHAT NARROW STAGGERED SHOP-HOUSES (ZERO GLASS BOXES)
+  // =========================================================================
+  if (archTheme === 'old_town' || (archTheme === 'riverfront' && districtId.startsWith('dhaka_'))) {
+    const heritageTrimMat = materials.getTintedStandard('#9C543B', 0.88, 0.02);
+    const subBays = [
+      { z: -1.78, len: 3.44, h: Math.min(3, stories) * 3.15 + 0.75, xOff: 0.0, plasterHex: wallHex },
+      {
+        z: 1.78,
+        len: 3.52,
+        h: Math.max(2, stories - (slotIdx % 2 === 0 ? 1 : 0)) * 3.1 + 0.65,
+        xOff: 0.18,
+        plasterHex: slotIdx % 2 === 0 ? '#D49A7A' : '#DFC394',
+      },
+    ];
+
+    for (let idx = 0; idx < subBays.length; idx++) {
+      const sb = subBays[idx];
+      const subPlasterMat = materials.getTintedStandard(
+        sb.plasterHex,
+        0.9,
+        0.01,
+        textures.weatheredPlasterAlbedo
+      );
+      const subBody = new THREE.Mesh(
+        new THREE.BoxGeometry(widthX - sb.xOff, sb.h, sb.len),
+        subPlasterMat
+      );
+      subBody.position.set(sb.xOff + (widthX - sb.xOff) * 0.5, sb.h * 0.5, sb.z);
+      subBody.castShadow = true;
+      subBody.receiveShadow = true;
+      group.add(subBody);
+
+      // Pilasters + ground shutters + hanging tarpaulin awnings
+      for (const pz of [sb.z - sb.len * 0.47, sb.z + sb.len * 0.47]) {
+        const pil = new THREE.Mesh(new THREE.BoxGeometry(0.18, sb.h, 0.2), heritageTrimMat);
+        pil.position.set(sb.xOff - 0.02, sb.h * 0.5, pz);
+        group.add(pil);
+      }
+      const shutter = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12, 2.08, sb.len * 0.78),
+        materials.shutterSteel
+      );
+      shutter.position.set(sb.xOff - 0.02, 1.04, sb.z);
+      const awning = new THREE.Mesh(
+        new THREE.BoxGeometry(0.9, 0.09, sb.len * 0.86),
+        idx === 0 ? awningMat : materials.getTintedStandard('#0D9488', 0.6, 0.15, textures.tinRoofAlbedo)
+      );
+      awning.position.set(sb.xOff - 0.42, 2.34, sb.z);
+      awning.rotation.z = 0.28;
+      group.add(shutter, awning);
+
+      // Arched upper windows + cantilevered wrought-iron balconies (cleanly clear above signboard)
+      const subFloors = Math.max(2, Math.floor(sb.h / 3.1));
+      for (let fl = 1; fl < subFloors; fl++) {
+        const fy = fl * 3.15 + 1.48;
+        for (const wz of [sb.z - 0.82, sb.z + 0.82]) {
+          const win = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.08, 0.72), materials.darkWindowGlass);
+          win.position.set(sb.xOff - 0.02, fy, wz);
+          const archCap = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.39, 0.39, 0.14, 10, 1, false, 0, Math.PI),
+            heritageTrimMat
+          );
+          archCap.rotation.z = Math.PI * 0.5;
+          archCap.position.set(sb.xOff - 0.03, fy + 0.52, wz);
+          const sill = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.84), heritageTrimMat);
+          sill.position.set(sb.xOff - 0.05, fy - 0.56, wz);
+          group.add(win, archCap, sill);
+        }
+        if (fl === 1) {
+          const balcSlab = new THREE.Mesh(
+            new THREE.BoxGeometry(0.7, 0.13, sb.len * 0.72),
+            heritageTrimMat
+          );
+          balcSlab.position.set(sb.xOff - 0.35, fy - 0.7, sb.z);
+          const grilleRail = new THREE.Mesh(
+            new THREE.BoxGeometry(0.06, 0.66, sb.len * 0.7),
+            materials.wroughtIronGrille
+          );
+          grilleRail.position.set(sb.xOff - 0.68, fy - 0.32, sb.z);
+          group.add(balcSlab, grilleRail);
+
+          // Hanging dried laundry on Old Dhaka balconies
+          if (Math.abs(slotIdx + idx) % 2 === 1) {
+            for (let l = 0; l < 2; l++) {
+              const cloth = new THREE.Mesh(
+                new THREE.BoxGeometry(0.04, 0.44, 0.36),
+                materials.getTintedStandard(l === 0 ? '#E11D48' : '#0284C7', 0.85, 0.02)
+              );
+              cloth.position.set(sb.xOff - 0.72, fy - 0.36, sb.z - 0.35 + l * 0.7);
+              group.add(cloth);
+            }
+          }
+        }
+      }
+
+      // Roof cornice parapet + occasional unfinished brick extension / rebar rods
+      const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.62, sb.len), heritageTrimMat);
+      parapet.position.set(sb.xOff + 0.12, sb.h + 0.31, sb.z);
+      group.add(parapet);
+
+      if (idx === 1 && Math.abs(slotIdx) % 3 === 1) {
+        const brickShed = new THREE.Mesh(
+          new THREE.BoxGeometry(2.4, 2.0, 2.2),
+          materials.brickWall
+        );
+        brickShed.position.set(sb.xOff + 1.8, sb.h + 1.0, sb.z);
+        brickShed.castShadow = true;
+        group.add(brickShed);
+        for (const rz of [-0.95, 0, 0.95]) {
+          const rebar = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.022, 0.022, 0.72, 5),
+            materials.darkSteel
+          );
+          rebar.position.set(sb.xOff + 0.7, sb.h + 2.32, sb.z + rz);
+          group.add(rebar);
+        }
+      }
+    }
+
+    // Crisp Bengali signboard tucked neatly between awning and 1st-floor balcony
+    if (shop) {
+      const signTex = textures.getShopSignTexture(shop);
+      const signBack = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.78, 3.65), materials.darkSteel);
+      signBack.position.set(-0.14, 2.86, -0.45);
+      const signFront = buildSignPlane(signTex, 3.56, 0.7);
+      signFront.rotation.y = -Math.PI * 0.5;
+      signFront.position.set(-0.22, 2.86, -0.45);
+      group.add(signBack, signFront);
+      addBusinessMicroProps(group, shop, materials, textures, -0.4);
+    }
+    addRooftopWaterTankAndKiteStrings(group, subBays[0].h, materials, true, -1.6, 1.8);
+    return group;
+  }
+
+  // =========================================================================
+  // STYLE 3: CHATTOGRAM HILLSIDE RETAINING WALLS (GEC / Foy's Lake ONLY)
+  // =========================================================================
+  if (archTheme === 'hills') {
+    // Stepped concrete retaining wall + sloped hillside berm + perched hill houses above
+    const retWall = new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 3.2, lengthZ),
+      materials.getTintedStandard('#949087', 0.9, 0.03)
+    );
+    retWall.position.set(0.58, 1.6, 0);
+    retWall.castShadow = true;
+    retWall.receiveShadow = true;
+
+    const coping = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.2, lengthZ), materials.concretePole);
+    coping.position.set(0.58, 3.25, 0);
+
+    const hillSlope = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 2.8, lengthZ),
+      materials.foliageEmerald
+    );
+    hillSlope.position.set(3.2, 2.3, 0);
+    hillSlope.rotation.z = 0.28;
+
+    const houseBody = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 4.2, 4.8),
+      materials.getTintedStandard(wallHex, 0.84, 0.02)
+    );
+    houseBody.position.set(3.4, 4.5, 0);
+    houseBody.castShadow = true;
+
+    const tinPitched = new THREE.Mesh(
+      new THREE.ConeGeometry(3.4, 1.4, 4),
+      materials.getTintedStandard(awningHex, 0.45, 0.4, textures.tinRoofAlbedo)
+    );
+    tinPitched.rotation.y = Math.PI * 0.25;
+    tinPitched.position.set(3.4, 7.25, 0);
+    tinPitched.castShadow = true;
+
+    // Ground storefront pocket inset neatly at base of retaining wall on shop slots
+    const stallRecess = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.25, 3.8), materials.shutterSteel);
+    stallRecess.position.set(0.02, 1.15, 0);
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.1, 4.2), awningMat);
+    awning.position.set(-0.42, 2.55, 0);
+    awning.rotation.z = 0.26;
+    group.add(retWall, coping, hillSlope, houseBody, tinPitched, stallRecess, awning);
+
+    if (shop) {
+      const signTex = textures.getShopSignTexture(shop);
+      const signFront = buildSignPlane(signTex, 3.8, 0.88);
+      signFront.rotation.y = -Math.PI * 0.5;
+      signFront.position.set(-0.18, 3.3, 0);
+      group.add(signFront);
+      addBusinessMicroProps(group, shop, materials, textures, 0);
+    }
+    return group;
+  }
+
+  // =========================================================================
+  // STYLE 4: CHATTOGRAM PORT WAREHOUSES + STACKED CONTAINERS (ctg_port)
+  // =========================================================================
+  if (archTheme === 'port') {
+    const whMat = materials.getTintedStandard('#CBD5E1', 0.72, 0.16, textures.tinRoofAlbedo);
+    const warehouse = new THREE.Mesh(new THREE.BoxGeometry(widthX - 0.6, 5.4, lengthZ), whMat);
+    warehouse.position.set((widthX - 0.6) * 0.5, 2.7, 0);
+    warehouse.castShadow = true;
+    const dockRoof = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.16, lengthZ * 0.9), awningMat);
+    dockRoof.position.set(-0.45, 2.95, 0);
+    dockRoof.rotation.z = 0.22;
+    const shutter = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.4, lengthZ * 0.8), materials.shutterSteel);
+    shutter.position.set(-0.02, 1.2, 0);
+    group.add(warehouse, dockRoof, shutter);
+
+    // Stacked maritime shipping containers visible behind port bay
+    const c1Color = slotIdx % 2 === 0 ? '#B91C1C' : '#1D4ED8';
+    const c2Color = slotIdx % 2 === 0 ? '#0D9488' : '#D97706';
+    const container1 = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 2.3, 4.8),
+      materials.getTintedStandard(c1Color, 0.5, 0.35, textures.tinRoofAlbedo)
+    );
+    container1.position.set(3.4, 6.55, -0.6);
+    const container2 = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 2.3, 4.8),
+      materials.getTintedStandard(c2Color, 0.5, 0.35, textures.tinRoofAlbedo)
+    );
+    container2.position.set(3.4, 8.88, 0.5);
+    group.add(container1, container2);
+
+    if (shop) {
+      const signTex = textures.getShopSignTexture(shop);
+      const signFront = buildSignPlane(signTex, 4.1, 0.92);
+      signFront.rotation.y = -Math.PI * 0.5;
+      signFront.position.set(-0.18, 3.6, 0);
+      group.add(signFront);
+      addBusinessMicroProps(group, shop, materials, textures, 0);
+    }
+    return group;
+  }
+
+  // =========================================================================
+  // STYLE 5: COMMON BASE + CAMPUS (CURZON HALL), CONCRETE JUNGLE (AC/REBAR/SCAFFOLDING), COASTAL & SYLHET GABLES
+  // =========================================================================
+  const isUnfinishedConcrete =
+    !isHall &&
+    (archTheme === 'commercial' || archTheme === 'flyover' || archTheme === 'bazaar') &&
+    Math.abs(slotIdx) % 5 === 1;
+  const hasBambooScaffold =
+    !isHall &&
+    (archTheme === 'commercial' || archTheme === 'flyover' || archTheme === 'bazaar') &&
+    Math.abs(slotIdx) % 7 === 3;
+  const heightVariance = isHall ? 0 : (((Math.abs(slotIdx) % 3) - 1) * 1.05);
+  const blockH = Math.max(6.2, totalH + heightVariance);
+
+  const wallMat = isHall
+    ? materials.brickWall
+    : isUnfinishedConcrete
+      ? materials.getTintedStandard('#B5AA99', 0.92, 0.02, textures.weatheredPlasterAlbedo)
+      : materials.getTintedStandard(wallHex, 0.86, 0.02, textures.weatheredPlasterAlbedo);
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(widthX, blockH, lengthZ), wallMat);
+  body.position.set(widthX * 0.5, blockH * 0.5, 0);
   body.castShadow = true;
   body.receiveShadow = true;
   group.add(body);
 
-  // Vertical corner pilasters for architectural relief between adjacent buildings
+  const isCommercialBlock = archTheme === 'commercial' || archTheme === 'flyover';
+  const pilasterMat = isCommercialBlock ? materials.concretePole : trimMat;
   for (const pz of [-lengthZ * 0.48, lengthZ * 0.48]) {
-    const pilaster = new THREE.Mesh(
-      new THREE.BoxGeometry(0.18, totalH, 0.24),
-      trimMat
-    );
-    pilaster.position.set(-0.02, totalH * 0.5, pz);
+    const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.18, blockH, 0.24), pilasterMat);
+    pilaster.position.set(-0.02, blockH * 0.5, pz);
     group.add(pilaster);
   }
 
-  // Ground-floor shop shutter / storefront recess facing street (-x) + warm interior glow transom
   const shutter = new THREE.Mesh(
     new THREE.BoxGeometry(0.14, 2.25, lengthZ * 0.78),
     materials.shutterSteel
   );
   shutter.position.set(-0.02, 1.15, 0);
-  group.add(shutter);
-
   const transom = new THREE.Mesh(
     new THREE.BoxGeometry(0.1, 0.24, lengthZ * 0.76),
     materials.warmLampGlow
   );
   transom.position.set(-0.03, 2.42, 0);
-  group.add(transom);
-
-  // Sloped corrugated awning canopy projecting out slightly over shopfront bay (never onto footpath!)
   const awning = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.11, lengthZ * 0.86), awningMat);
   awning.position.set(-0.46, 2.68, 0);
   awning.rotation.z = 0.28;
   awning.castShadow = true;
-  group.add(awning);
+  group.add(shutter, transom, awning);
 
-  // Single crisp Bengali signboard mounted cleanly above awning (zero overlapping blade sign!)
   if (shop) {
     const signTex = textures.getShopSignTexture(shop);
     const signBack = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.06, 4.4), materials.darkSteel);
     signBack.position.set(-0.14, 3.44, 0);
-    group.add(signBack);
-
     const signFront = buildSignPlane(signTex, 4.28, 0.96);
     signFront.rotation.y = -Math.PI * 0.5;
     signFront.position.set(-0.22, 3.44, 0);
-    group.add(signFront);
+    group.add(signBack, signFront);
+    addBusinessMicroProps(group, shop, materials, textures, 0);
   }
 
-  // Upper floor windows + sunshade chhajja + balconies
+  const isCommercialOrFlyover = archTheme === 'commercial' || archTheme === 'flyover';
+  const isSylhetGable =
+    districtId.startsWith('syl_') || shop?.appearance.roofStyle === 'pitched_gable';
+  const isCoastal = archTheme === 'coastal' || shop?.appearance.roofStyle === 'coastal_sloped';
+
   for (let fl = 1; fl < stories; fl++) {
     const fy = fl * floorH + 1.4;
-    for (const wz of [-1.9, 0, 1.9]) {
-      const win = new THREE.Mesh(
-        new THREE.BoxGeometry(0.12, 1.15, 1.05),
+    if (fy + 0.8 > blockH) break;
+    if (isCommercialOrFlyover) {
+      const band = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.34, lengthZ * 0.96),
+        materials.concretePole
+      );
+      band.position.set(-0.04, fy - 0.92, 0);
+      const ribbon = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 1.32, lengthZ * 0.82),
         materials.darkWindowGlass
       );
-      win.position.set(-0.02, fy, wz);
-      group.add(win);
+      ribbon.position.set(-0.02, fy, 0);
+      group.add(band, ribbon);
 
-      const chhajja = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.1, 1.3), trimMat);
-      chhajja.position.set(-0.18, fy + 0.64, wz);
-      group.add(chhajja);
-    }
+      for (const lz of [-2.4, -0.8, 0.8, 2.4]) {
+        const louver = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.65, 0.1), materials.concretePole);
+        louver.position.set(-0.12, fy, lz);
+        group.add(louver);
+      }
 
-    if (shop?.appearance.hasBalcony && fl === 1) {
-      const balcSlab = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.14, 3.4), trimMat);
-      balcSlab.position.set(-0.36, fy - 0.68, 0);
-      const balcRail = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, 0.62, 3.35),
-        materials.darkSteel
-      );
-      balcRail.position.set(-0.7, fy - 0.32, 0);
-      group.add(balcSlab, balcRail);
+      if (fl === 1 || fl === 2) {
+        const acBox = new THREE.Mesh(
+          new THREE.BoxGeometry(0.28, 0.48, 0.68),
+          materials.curbWhite
+        );
+        acBox.position.set(-0.14, fy - 0.35, fl % 2 === 1 ? -2.3 : 2.3);
+        const acFan = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.16, 0.04, 10),
+          materials.darkSteel
+        );
+        acFan.rotation.z = Math.PI * 0.5;
+        acFan.position.set(-0.29, fy - 0.35, fl % 2 === 1 ? -2.3 : 2.3);
+        group.add(acBox, acFan);
+      }
+    } else {
+      for (const wz of [-1.9, 0, 1.9]) {
+        const win = new THREE.Mesh(
+          new THREE.BoxGeometry(0.12, 1.15, 1.05),
+          materials.darkWindowGlass
+        );
+        win.position.set(-0.02, fy, wz);
+        group.add(win);
+
+        if (isHall) {
+          const arch = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.56, 0.56, 0.16, 10, 1, false, 0, Math.PI),
+            materials.curbWhite
+          );
+          arch.rotation.z = Math.PI * 0.5;
+          arch.position.set(-0.04, fy + 0.54, wz);
+          group.add(arch);
+        } else {
+          const chhajja = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.1, 1.3), trimMat);
+          chhajja.position.set(-0.18, fy + 0.64, wz);
+          group.add(chhajja);
+        }
+      }
+
+      if (shop?.appearance.hasBalcony && fl === 1) {
+        const balcSlab = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.14, 3.4), trimMat);
+        balcSlab.position.set(-0.35, fy - 0.68, 0);
+        const balcRail = new THREE.Mesh(
+          new THREE.BoxGeometry(0.06, 0.62, 3.35),
+          materials.wroughtIronGrille
+        );
+        balcRail.position.set(-0.68, fy - 0.32, 0);
+        group.add(balcSlab, balcRail);
+
+        if (Math.abs(slotIdx) % 2 === 0) {
+          const shirtHang = new THREE.Mesh(
+            new THREE.BoxGeometry(0.04, 0.46, 0.42),
+            materials.getTintedStandard('#F59E0B', 0.85, 0.02)
+          );
+          shirtHang.position.set(-0.72, fy - 0.36, 0.55);
+          group.add(shirtHang);
+        }
+      }
     }
   }
 
-  // Rooftop parapet wall + Bangladeshi black plastic rooftop water tank
-  const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, lengthZ), trimMat);
-  parapet.position.set(0.14, totalH + 0.36, 0);
-  group.add(parapet);
+  // Timber veranda posts for Sylhet urban shop-houses
+  if (isSylhetGable) {
+    for (const vz of [-2.8, 0, 2.8]) {
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.065, 0.075, 2.55, 7),
+        materials.woodTimber
+      );
+      post.position.set(-0.52, 1.28, vz);
+      group.add(post);
+    }
+  }
 
-  if (shop?.appearance.hasWaterTank) {
-    const tank = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.55, 0.58, 1.25, 12),
-      materials.getTintedStandard('#141619', 0.45, 0.15)
+  // Bamboo scaffolding on select urban construction fronts
+  if (hasBambooScaffold) {
+    const scafH = Math.max(6.2, blockH - 1.2);
+    for (const sz of [-2.7, -0.9, 0.9, 2.7]) {
+      const vPole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.042, 0.052, scafH, 6),
+        materials.bambooRaw
+      );
+      vPole.position.set(-0.55, scafH * 0.5 + 2.8, sz);
+      group.add(vPole);
+    }
+    for (const sy of [4.2, 6.6, 9.0]) {
+      if (sy > scafH + 1.8) break;
+      const hPole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.036, 5.8, 6),
+        materials.bambooRaw
+      );
+      hPole.rotation.x = Math.PI * 0.5;
+      hPole.position.set(-0.55, sy, 0);
+      group.add(hPole);
+    }
+    const greenMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.04, 2.4, 5.4),
+      materials.getTintedStandard('#15803D', 0.9, 0.0)
     );
-    tank.position.set(1.8, totalH + 0.62, -1.2);
-    tank.castShadow = true;
-    group.add(tank);
+    greenMesh.position.set(-0.52, 5.4, 0);
+    group.add(greenMesh);
+  }
+
+  // Roofline variation: Curzon finials, Sylhet pitched tin gables, Coastal sloped tin, unfinished rebar slab, or rooftop shed
+  if (isHall) {
+    const cornice = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.68, lengthZ), materials.curbWhite);
+    cornice.position.set(0.14, blockH + 0.34, 0);
+    group.add(cornice);
+    for (const tz of [-lengthZ * 0.45, lengthZ * 0.45]) {
+      const turret = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.28, 0.34, 1.65, 8),
+        materials.brickWall
+      );
+      turret.position.set(0.18, blockH + 0.85, tz);
+      const domeCap = new THREE.Mesh(
+        new THREE.ConeGeometry(0.38, 0.72, 8),
+        materials.curbWhite
+      );
+      domeCap.position.set(0.18, blockH + 1.98, tz);
+      group.add(turret, domeCap);
+    }
+  } else if (isSylhetGable || isCoastal) {
+    const roofSlope = new THREE.Mesh(
+      new THREE.ConeGeometry(lengthZ * 0.66, 1.85, 4),
+      materials.getTintedStandard(isCoastal ? '#0D9488' : '#B91C1C', 0.44, 0.42, textures.tinRoofAlbedo)
+    );
+    roofSlope.rotation.y = Math.PI * 0.25;
+    roofSlope.scale.set(0.78, 1.0, 1.04);
+    roofSlope.position.set(widthX * 0.5, blockH + 0.88, 0);
+    roofSlope.castShadow = true;
+    group.add(roofSlope);
+  } else if (isUnfinishedConcrete) {
+    // Exposed brick top-floor expansion + vertical concrete columns + protruding steel rebar stubs
+    const halfTopBrick = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 2.2, 3.6),
+      materials.brickWall
+    );
+    halfTopBrick.position.set(1.85, blockH + 1.1, -1.2);
+    halfTopBrick.castShadow = true;
+    group.add(halfTopBrick);
+    for (const [rx, rz] of [[0.4, -2.6], [0.4, 0.2], [0.4, 2.4], [3.2, 2.4]] as const) {
+      const colStub = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 1.1, 0.28),
+        materials.concretePole
+      );
+      colStub.position.set(rx, blockH + 0.55, rz);
+      const rebar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.022, 0.022, 0.9, 5),
+        materials.darkSteel
+      );
+      rebar.position.set(rx, blockH + 1.35, rz);
+      group.add(colStub, rebar);
+    }
+  } else {
+    const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, lengthZ), trimMat);
+    parapet.position.set(0.14, blockH + 0.36, 0);
+    group.add(parapet);
+    if (Math.abs(slotIdx) % 3 === 2) {
+      const tinShed = new THREE.Mesh(
+        new THREE.BoxGeometry(2.6, 1.9, 3.2),
+        materials.getTintedStandard('#64748B', 0.5, 0.35, textures.tinRoofAlbedo)
+      );
+      tinShed.position.set(2.4, blockH + 0.95, 1.4);
+      group.add(tinShed);
+    }
+    addRooftopWaterTankAndKiteStrings(
+      group,
+      blockH,
+      materials,
+      Boolean(shop?.appearance.hasWaterTank),
+      -1.2,
+      1.8
+    );
   }
 
   return group;
@@ -684,9 +2233,9 @@ export function buildPropMesh(
 
   if (prop.kind === 'TIN_HOUSE' || prop.kind === 'SCHOOL_HOUSE') {
     const isSchool = prop.kind === 'SCHOOL_HOUSE';
-    const w = isSchool ? 5.6 : 4.2;
-    const d = isSchool ? 6.8 : 5.4;
-    const h = isSchool ? 3.2 : 2.6;
+    const w = isSchool ? 5.6 : 4.0;
+    const d = isSchool ? 6.8 : 4.8;
+    const h = isSchool ? 3.2 : 2.55;
     const plinth = new THREE.Mesh(
       new THREE.BoxGeometry(w + 0.7, 0.42, d + 0.5),
       materials.getTintedStandard('#8C7258', 0.92, 0.02)
@@ -731,6 +2280,63 @@ export function buildPropMesh(
       const win = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.78, 0.82), materials.woodTimber);
       win.position.set(-0.02, 1.65, wz);
       group.add(post, win);
+    }
+
+    if (!isSchool) {
+      // Rural Bari Homestead Compound: woven bamboo bera fence, kitchen lean-to, haystack cone, banana plant cluster
+      const fenceN = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.18, 0.1), materials.bambooFence);
+      fenceN.position.set(2.5, 0.59, -3.15);
+      const fenceS = fenceN.clone();
+      fenceS.position.z = 3.15;
+      const frontLeftWing = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.18, 1.85), materials.bambooFence);
+      frontLeftWing.position.set(-0.15, 0.59, -2.25);
+      const frontRightWing = frontLeftWing.clone();
+      frontRightWing.position.z = 2.25;
+      group.add(fenceN, fenceS, frontLeftWing, frontRightWing);
+
+      // Small kitchen lean-to (rannaghor)
+      const kitchen = new THREE.Mesh(
+        new THREE.BoxGeometry(1.65, 1.55, 1.85),
+        materials.getTintedStandard('#B49A78', 0.88, 0.02)
+      );
+      kitchen.position.set(4.5, 0.78, -1.9);
+      const kRoof = new THREE.Mesh(
+        new THREE.BoxGeometry(1.9, 0.08, 2.05),
+        materials.getTintedStandard('#78716C', 0.55, 0.35, textures.tinRoofAlbedo)
+      );
+      kRoof.position.set(4.5, 1.65, -1.9);
+      kRoof.rotation.z = -0.24;
+      group.add(kitchen, kRoof);
+
+      // Conical straw haystack (kherer gada) + central bamboo pole
+      const hayCone = new THREE.Mesh(
+        new THREE.ConeGeometry(0.88, 1.85, 12),
+        materials.getTintedStandard('#D4A74A', 0.94, 0)
+      );
+      hayCone.position.set(4.7, 0.92, 1.85);
+      hayCone.castShadow = true;
+      const hayPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 2.45, 6), materials.bambooRaw);
+      hayPole.position.set(4.7, 1.22, 1.85);
+      group.add(hayCone, hayPole);
+
+      // Broad-leaf banana plant (kola gach) cluster
+      const bStem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.09, 0.13, 1.9, 7),
+        materials.getTintedStandard('#4D7C0F', 0.84, 0)
+      );
+      bStem.position.set(0.65, 0.95, 2.65);
+      group.add(bStem);
+      for (let lf = 0; lf < 5; lf++) {
+        const ang = (lf / 5) * Math.PI * 2;
+        const leaf = new THREE.Mesh(
+          new THREE.BoxGeometry(1.1, 0.04, 0.36),
+          materials.foliageLime
+        );
+        leaf.position.set(0.65 + Math.cos(ang) * 0.55, 1.82, 2.65 + Math.sin(ang) * 0.55);
+        leaf.rotation.y = -ang;
+        leaf.rotation.z = -0.32;
+        group.add(leaf);
+      }
     }
 
     if (isSchool) {
@@ -789,7 +2395,20 @@ export function buildPropMesh(
     sign.rotation.y = prop.side === -1 ? Math.PI * 0.5 : -Math.PI * 0.5;
     sign.position.set(prop.side === -1 ? 0.72 : -0.72, 2.02, 0);
 
-    group.add(base, roof, kettle, sign);
+    // Occupied footpath stall details: plastic stool + biscuit jars / stacked fruit crate
+    const stool = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.17, 0.34, 8),
+      materials.getTintedStandard(isMarket ? '#DC2626' : '#0284C7', 0.48, 0.05)
+    );
+    stool.position.set(prop.side === -1 ? 0.72 : -0.72, 0.17, -0.55);
+    const jarColor = isMarket ? '#F59E0B' : '#FEF3C7';
+    const jar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.12, 0.26, 8),
+      materials.getTintedStandard(jarColor, 0.35, 0.08)
+    );
+    jar.position.set(prop.side === -1 ? 0.22 : -0.22, 1.18, -0.55);
+
+    group.add(base, roof, kettle, sign, stool, jar);
     return group;
   }
 
@@ -893,42 +2512,285 @@ export function buildPropMesh(
     return group;
   }
 
-  if (prop.kind === 'PEDESTRIAN' || prop.kind === 'FRIENDS_GROUP') {
-    const count = prop.kind === 'FRIENDS_GROUP' ? 2 : 1;
-    for (let i = 0; i < count; i++) {
+  if (prop.kind === 'BUS_STOP') {
+    const [bn, en] = (prop.label ?? 'বাস স্টপ|BUS STOP').split('|');
+    const towardRoad = prop.side === -1 ? 1 : -1;
+
+    // Back steel posts + bench + corrugated curved/sloped awning
+    for (const pz of [-1.45, 1.45]) {
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.065, 2.55, 8),
+        materials.darkSteel
+      );
+      post.position.set(prop.side * 0.42, 1.28, pz);
+      post.castShadow = true;
+      group.add(post);
+    }
+
+    const backPanel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 1.45, 2.95),
+      materials.getTintedStandard('#0F5132', 0.65, 0.12)
+    );
+    backPanel.position.set(prop.side * 0.45, 1.12, 0);
+
+    const canopy = new THREE.Mesh(
+      new THREE.BoxGeometry(1.45, 0.1, 3.45),
+      materials.getTintedStandard('#15803D', 0.48, 0.25, textures.tinRoofAlbedo)
+    );
+    canopy.position.set(0, 2.52, 0);
+    canopy.rotation.z = towardRoad * -0.14;
+    canopy.castShadow = true;
+
+    const bench = new THREE.Mesh(
+      new THREE.BoxGeometry(0.46, 0.42, 2.35),
+      materials.woodTimber
+    );
+    bench.position.set(prop.side * 0.16, 0.21, 0);
+    bench.castShadow = true;
+
+    // Green/white Bangladeshi bus stop signboard facing oncoming player (+Z)
+    const signPost = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.055, 3.05, 8),
+      materials.darkSteel
+    );
+    signPost.position.set(-towardRoad * 0.48, 1.52, 1.65);
+    const signTex = textures.getGreenBoardTexture(bn, en, 'bus_stop');
+    const signBack = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.64, 0.08), materials.darkSteel);
+    signBack.position.set(-towardRoad * 0.48, 2.86, 1.65);
+    const signFace = buildSignPlane(signTex, 1.52, 0.58);
+    signFace.position.set(-towardRoad * 0.48, 2.86, 1.7);
+
+    group.add(backPanel, canopy, bench, signPost, signBack, signFace);
+    return group;
+  }
+
+  if (prop.kind === 'TRAFFIC_SIGNAL') {
+    const towardRoad = prop.side === -1 ? 1 : -1;
+    const mast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.065, 0.09, 4.45, 8),
+      materials.darkSteel
+    );
+    mast.position.y = 2.22;
+    mast.castShadow = true;
+
+    const arm = new THREE.Mesh(
+      new THREE.BoxGeometry(1.18, 0.09, 0.09),
+      materials.darkSteel
+    );
+    arm.position.set(towardRoad * 0.56, 4.25, 0);
+
+    const headX = towardRoad * 1.02;
+    const headBox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 1.02, 0.3),
+      materials.darkSteel
+    );
+    headBox.position.set(headX, 3.85, 0);
+    headBox.castShadow = true;
+
+    const roles = [
+      { role: 'red', y: 4.16 },
+      { role: 'amber', y: 3.85 },
+      { role: 'green', y: 3.54 },
+    ] as const;
+
+    const lensGeo = new THREE.CylinderGeometry(0.105, 0.105, 0.06, 12);
+    lensGeo.rotateX(Math.PI * 0.5);
+    for (const r of roles) {
+      for (const zFace of [0.15, -0.15]) {
+        const lens = new THREE.Mesh(lensGeo, materials.signalLampOff);
+        lens.position.set(headX, r.y, zFace);
+        lens.userData = { signalRole: r.role };
+        group.add(lens);
+      }
+      // Small visor hood above each lamp facing +Z
+      const visor = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.05, 0.14),
+        materials.darkSteel
+      );
+      visor.position.set(headX, r.y + 0.11, 0.2);
+      group.add(visor);
+    }
+
+    group.add(mast, arm, headBox);
+    return group;
+  }
+
+  if (prop.kind === 'DIRECTION_BOARD') {
+    const [bn, en] = (prop.label ?? 'সামনে মোড়|JUNCTION AHEAD').split('|');
+    const tex = textures.getGreenBoardTexture(bn, en, 'direction');
+
+    for (const sx of [-0.72, 0.72]) {
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, 0.06, 3.85, 8),
+        materials.darkSteel
+      );
+      post.position.set(sx, 1.92, 0);
+      post.castShadow = true;
+      group.add(post);
+    }
+    const backing = new THREE.Mesh(
+      new THREE.BoxGeometry(2.75, 1.08, 0.09),
+      materials.darkSteel
+    );
+    backing.position.set(0, 3.32, 0);
+    backing.castShadow = true;
+    const face = buildSignPlane(tex, 2.66, 1.0);
+    face.position.set(0, 3.32, 0.052);
+    group.add(backing, face);
+    return group;
+  }
+
+  if (
+    prop.kind === 'PEDESTRIAN' ||
+    prop.kind === 'FRIENDS_GROUP' ||
+    prop.kind === 'TEA_VENDOR' ||
+    prop.kind === 'STREET_VENDOR'
+  ) {
+    const buildArticulatedPerson = (
+      pVariant: number,
+      isStudent: boolean,
+      carryProp: 'none' | 'bag' | 'basket' | 'umbrella'
+    ): THREE.Group => {
       const person = new THREE.Group();
-      const shirtHex = ['#E11D48', '#2563EB', '#059669', '#F59E0B', '#FFF8E8'][(prop.variant + i) % 5];
-      const pantHex = ['#1E293B', '#0F766E', '#3F3F46', '#7C2D12'][(prop.variant + i) % 4];
+      const shirtHex = isStudent
+        ? '#F8FAFC'
+        : ['#E11D48', '#2563EB', '#059669', '#F59E0B', '#FAF5E8'][pVariant % 5];
+      const pantHex = isStudent
+        ? '#1E3A8A'
+        : ['#1E293B', '#0F766E', '#3F3F46', '#7C2D12'][pVariant % 4];
       const skinMat = materials.getTintedStandard('#B7794A', 0.62, 0.02);
       const shirtMat = materials.getTintedStandard(shirtHex, 0.8, 0.02);
       const pantMat = materials.getTintedStandard(pantHex, 0.86, 0.02);
 
-      const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.72, 8), pantMat);
-      legs.position.y = 0.36;
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.13, 0.56, 8), shirtMat);
+      // Articulated Left/Right Legs pivoted at hip (y = 0.72)
+      for (const [lx, limbName] of [[-0.075, 'legL'], [0.075, 'legR']] as const) {
+        const legPivot = new THREE.Group();
+        legPivot.position.set(lx, 0.72, 0);
+        legPivot.userData = { limb: limbName };
+        const legMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.66, 7), pantMat);
+        legMesh.position.y = -0.34;
+        legMesh.castShadow = true;
+        const shoe = new THREE.Mesh(
+          new THREE.BoxGeometry(0.09, 0.06, 0.16),
+          materials.darkSteel
+        );
+        shoe.position.set(0, -0.68, 0.03);
+        legPivot.add(legMesh, shoe);
+        person.add(legPivot);
+      }
+
+      // Torso (panjabi/lungi or shirt)
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.135, 0.56, 8), shirtMat);
       body.position.y = 0.98;
       body.castShadow = true;
+      person.add(body);
 
-      for (const ax of [-0.18, 0.18]) {
-        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.036, 0.46, 6), shirtMat);
-        arm.position.set(ax, 0.96, 0);
-        arm.rotation.z = ax < 0 ? 0.12 : -0.12;
-        const hand = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), skinMat);
-        hand.position.set(ax * 1.12, 0.72, 0);
-        person.add(arm, hand);
+      // Articulated Left/Right Arms pivoted at shoulder (y = 1.2)
+      for (const [ax, limbName] of [[-0.18, 'armL'], [0.18, 'armR']] as const) {
+        const armPivot = new THREE.Group();
+        armPivot.position.set(ax, 1.2, 0);
+        armPivot.userData = { limb: limbName };
+        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.035, 0.44, 6), shirtMat);
+        arm.position.y = -0.22;
+        const hand = new THREE.Mesh(new THREE.SphereGeometry(0.042, 6, 6), skinMat);
+        hand.position.y = -0.46;
+        armPivot.add(arm, hand);
+        person.add(armPivot);
       }
 
       const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 10), skinMat);
       head.position.y = 1.4;
       const hair = new THREE.Mesh(
-        new THREE.SphereGeometry(0.124, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        new THREE.SphereGeometry(0.125, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
         materials.getTintedStandard('#1E1B18', 0.82, 0.02)
       );
       hair.position.y = 1.42;
+      person.add(head, hair);
 
-      person.add(legs, body, head, hair);
-      person.rotation.y = i === 1 ? -0.6 : (prop.variant % 3 - 1) * 0.5;
-      person.position.set(i * 0.44, 0, i * 0.42);
+      if (carryProp === 'bag') {
+        const bag = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 0.34, 0.14),
+          materials.getTintedStandard(isStudent ? '#1D4ED8' : '#0F766E', 0.78, 0.04)
+        );
+        bag.position.set(0, 1.0, -0.16);
+        person.add(bag);
+      } else if (carryProp === 'basket') {
+        const basket = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.18, 0.12, 0.18, 8),
+          materials.bambooFence
+        );
+        basket.position.set(0.24, 0.96, 0.08);
+        person.add(basket);
+      } else if (carryProp === 'umbrella') {
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.72, 6), materials.darkSteel);
+        shaft.position.set(0.18, 1.42, 0.06);
+        const canopy = new THREE.Mesh(
+          new THREE.ConeGeometry(0.56, 0.22, 8),
+          materials.getTintedStandard('#0D9488', 0.65, 0.05)
+        );
+        canopy.position.set(0.18, 1.76, 0.06);
+        canopy.castShadow = true;
+        person.add(shaft, canopy);
+      }
+
+      return person;
+    };
+
+    if (prop.kind === 'TEA_VENDOR' || prop.kind === 'STREET_VENDOR') {
+      const towardRoad = prop.side === -1 ? 1 : -1;
+      const vendor = buildArticulatedPerson(
+        prop.variant,
+        false,
+        prop.kind === 'STREET_VENDOR' ? 'basket' : 'none'
+      );
+      vendor.rotation.y = towardRoad * Math.PI * 0.5;
+      vendor.position.set(-towardRoad * 0.22, 0, -0.25);
+      group.add(vendor);
+
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.68, 0.88), materials.woodTimber);
+      crate.position.set(towardRoad * 0.24, 0.34, 0.18);
+      crate.castShadow = true;
+      group.add(crate);
+
+      if (prop.kind === 'TEA_VENDOR') {
+        const flask = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.11, 0.13, 0.34, 10),
+          materials.chromeMetal
+        );
+        flask.position.set(towardRoad * 0.24, 0.85, 0.08);
+        const kettle = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.12, 0.15, 0.22, 10),
+          materials.getTintedStandard('#B45309', 0.4, 0.5)
+        );
+        kettle.position.set(towardRoad * 0.24, 0.79, 0.38);
+        group.add(flask, kettle);
+      } else {
+        const basket = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.24, 0.16, 0.24, 9),
+          materials.bambooFence
+        );
+        basket.position.set(towardRoad * 0.24, 0.8, 0.18);
+        const fruit = new THREE.Mesh(
+          new THREE.SphereGeometry(0.2, 8, 6),
+          materials.getTintedStandard('#F59E0B', 0.75, 0.02)
+        );
+        fruit.scale.y = 0.65;
+        fruit.position.set(towardRoad * 0.24, 0.94, 0.18);
+        group.add(basket, fruit);
+      }
+      return group;
+    }
+
+    const count = prop.kind === 'FRIENDS_GROUP' ? 2 : 1;
+    const isStudent = Boolean(prop.pedAnim?.isStudent);
+    const carryProp = prop.pedAnim?.carryProp ?? 'none';
+    const hScale = prop.pedAnim?.heightScale ?? 1.0;
+
+    for (let i = 0; i < count; i++) {
+      const person = buildArticulatedPerson(prop.variant + i, isStudent, i === 0 ? carryProp : 'none');
+      person.scale.setScalar(hScale);
+      person.rotation.y = i === 1 ? -0.6 : (prop.variant % 3 - 1) * 0.4;
+      person.position.set(i * 0.42, 0, i * 0.38);
       group.add(person);
     }
     return group;
@@ -1092,26 +2954,47 @@ export function buildPropMesh(
   }
 
   if (prop.kind === 'BOAT') {
-    // Traditional Bangladeshi wooden dingi/nouka with arched bamboo chhoi canopy
-    const hull = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.55, 0.28, 3.6, 8, 1, false, 0, Math.PI),
+    // Slender Bangladeshi wooden dingi/nouka with pointed upturned galui prow & stern + bamboo chhoi canopy
+    const tarWood = materials.getTintedStandard('#3B2618', 0.84, 0.04);
+    const hullMid = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.42, 2.35),
+      tarWood
+    );
+    hullMid.position.y = 0.24;
+    hullMid.castShadow = true;
+
+    const prow = new THREE.Mesh(new THREE.ConeGeometry(0.48, 1.15, 4), tarWood);
+    prow.rotation.y = Math.PI * 0.25;
+    prow.rotation.x = Math.PI * 0.42;
+    prow.position.set(0, 0.36, -1.58);
+    const stern = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.1, 4), tarWood);
+    stern.rotation.y = Math.PI * 0.25;
+    stern.rotation.x = -Math.PI * 0.42;
+    stern.position.set(0, 0.34, 1.56);
+
+    const gunwaleRim = new THREE.Mesh(
+      new THREE.BoxGeometry(1.04, 0.08, 2.4),
       materials.woodTimber
     );
-    hull.rotation.z = Math.PI * 0.5;
-    hull.rotation.y = Math.PI * 0.5;
-    hull.scale.set(1.15, 0.65, 1);
-    hull.position.y = 0.22;
-    hull.castShadow = true;
+    gunwaleRim.position.y = 0.46;
 
     const chhoi = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.52, 0.52, 1.45, 10, 1, false, 0, Math.PI),
+      new THREE.CylinderGeometry(0.5, 0.5, 1.35, 10, 1, false, 0, Math.PI),
       materials.bambooDeck
     );
     chhoi.rotation.z = Math.PI * 0.5;
     chhoi.rotation.y = Math.PI * 0.5;
-    chhoi.position.set(0, 0.42, 0);
+    chhoi.position.set(0, 0.48, 0.05);
     chhoi.castShadow = true;
-    group.add(hull, chhoi);
+
+    const bambooPole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.03, 0.035, 2.6, 6),
+      materials.bambooRaw
+    );
+    bambooPole.rotation.z = 0.18;
+    bambooPole.position.set(0.58, 0.85, -0.75);
+
+    group.add(hullMid, prow, stern, gunwaleRim, chhoi, bambooPole);
     return group;
   }
 
@@ -1145,6 +3028,94 @@ export function buildLandmarkGateMesh(
   const accentMat = materials.getTintedStandard(gate.accentColor, 0.68, 0.08);
   const creamMat = materials.getTintedStandard(gate.secondaryColor ?? '#FFF8E8', 0.78, 0.04);
 
+  // =========================================================================
+  // ICONIC SYLHET KEANE BRIDGE (1936 BOWSTRING TRUSS) + ALI AMJAD'S CLOCK (1874)
+  // =========================================================================
+  if (gate.id === 'keane_bridge_clock') {
+    const crimsonSteel = materials.getTintedStandard('#B91C1C', 0.42, 0.52);
+    const spanWidth = pillarX * 2 + 1.1;
+
+    // Stone piers on both sides
+    for (const sx of [-1, 1] as const) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(1.15, gateH + 0.4, 1.35), materials.brickWall);
+      pier.position.set(sx * pillarX, (gateH + 0.4) * 0.5, 0);
+      pier.castShadow = true;
+      group.add(pier);
+    }
+
+    // Horizontal overhead steel box girder
+    const deckChord = new THREE.Mesh(new THREE.BoxGeometry(spanWidth, 0.62, 0.92), crimsonSteel);
+    deckChord.position.set(0, gateH - 0.15, 0);
+    deckChord.castShadow = true;
+    group.add(deckChord);
+
+    // Parabolic bowstring crimson steel truss arch + vertical web hangers
+    const segs = 10;
+    for (let i = 0; i < segs; i++) {
+      const t0 = i / segs;
+      const t1 = (i + 1) / segs;
+      const x0 = -pillarX + t0 * (pillarX * 2);
+      const x1 = -pillarX + t1 * (pillarX * 2);
+      const y0 = gateH + Math.sin(t0 * Math.PI) * 3.15;
+      const y1 = gateH + Math.sin(t1 * Math.PI) * 3.15;
+
+      const segLen = Math.hypot(x1 - x0, y1 - y0);
+      const chordSeg = new THREE.Mesh(new THREE.BoxGeometry(segLen + 0.1, 0.34, 0.56), crimsonSteel);
+      chordSeg.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, 0);
+      chordSeg.rotation.z = Math.atan2(y1 - y0, x1 - x0);
+      chordSeg.castShadow = true;
+      group.add(chordSeg);
+
+      if (i > 0) {
+        const strutH = Math.max(0.25, y0 - gateH);
+        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.14, strutH, 0.22), materials.darkSteel);
+        strut.position.set(x0, gateH + strutH * 0.5, 0);
+        group.add(strut);
+      }
+    }
+
+    // Ali Amjad's Clock Tower perched beside the right bridge abutment facing the player (+Z)
+    const towerX = pillarX + 1.15;
+    const towerBase = new THREE.Mesh(new THREE.BoxGeometry(1.72, 4.7, 1.72), creamMat);
+    towerBase.position.set(towerX, 2.35, 0.2);
+    const towerMid = new THREE.Mesh(new THREE.BoxGeometry(1.52, 2.25, 1.52), crimsonSteel);
+    towerMid.position.set(towerX, 5.8, 0.2);
+    const clockBezel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.64, 0.64, 0.12, 18),
+      materials.darkSteel
+    );
+    clockBezel.rotation.x = Math.PI * 0.5;
+    clockBezel.position.set(towerX, 5.82, 0.96);
+    const clockDial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.54, 0.54, 0.14, 18),
+      materials.curbWhite
+    );
+    clockDial.rotation.x = Math.PI * 0.5;
+    clockDial.position.set(towerX, 5.82, 0.99);
+    const clockHandV = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.36, 0.04), materials.darkSteel);
+    clockHandV.position.set(towerX, 5.96, 1.07);
+    const clockHandH = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.05, 0.04), materials.darkSteel);
+    clockHandH.position.set(towerX + 0.1, 5.82, 1.07);
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(1.16, 2.6, 4), crimsonSteel);
+    spire.rotation.y = Math.PI * 0.25;
+    spire.position.set(towerX, 8.2, 0.2);
+    const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 0.95, 8), materials.curbWhite);
+    finial.position.set(towerX, 9.8, 0.2);
+    group.add(towerBase, towerMid, clockBezel, clockDial, clockHandV, clockHandH, spire, finial);
+
+    const plaqueTex = textures.getLandmarkPlaqueTexture(
+      gate.id,
+      gate.nameBn,
+      gate.name,
+      '#B91C1C',
+      gate.yearBuilt
+    );
+    const plaque = buildSignPlane(plaqueTex, Math.min(6.4, spanWidth * 0.7), 1.35);
+    plaque.position.set(0, gateH - 0.12, 0.48);
+    group.add(plaque);
+    return group;
+  }
+
   // Twin side piers
   for (const sx of [-1, 1] as const) {
     const base = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.2, 1.25), creamMat);
@@ -1160,7 +3131,11 @@ export function buildLandmarkGateMesh(
     cap.position.set(sx * pillarX, gateH + 0.2, 0);
     group.add(base, shaft, cap);
 
-    if (gate.gateStyle === 'lalbagh_fort_gate' || gate.gateStyle === 'ahsan_manjil_palace' || gate.gateStyle === 'curzon_arch') {
+    if (
+      gate.gateStyle === 'lalbagh_fort_gate' ||
+      gate.gateStyle === 'ahsan_manjil_palace' ||
+      gate.gateStyle === 'curzon_arch'
+    ) {
       const chhatri = new THREE.Mesh(new THREE.ConeGeometry(0.52, 0.95, 8), accentMat);
       chhatri.position.set(sx * pillarX, gateH + 0.92, 0);
       group.add(chhatri);
@@ -1358,16 +3333,18 @@ export function createRegionalBackdropRig(materials: MaterialLibrary): RegionalB
   }
   group.add(ctgCoastShips);
 
-  // Chattogram GEC/Foy's Lake green hills (strictly shown in hill districts!)
+  // Chattogram GEC/Foy's Lake lush rounded hills (strictly shown in hill districts!)
   const ctgHills = new THREE.Group();
-  const hillMat = materials.getTintedStandard('#5D8E7F', 0.92, 0);
+  const hillMatBack = materials.getTintedStandard('#5D8E7F', 0.92, 0);
+  const hillMatFront = materials.getTintedStandard('#4B7D65', 0.92, 0);
   for (let i = -4; i <= 4; i++) {
-    const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(28 + (Math.abs(i) % 2) * 8, 26 + (Math.abs(i * 3) % 3) * 7, 10),
-      hillMat
+    const mound = new THREE.Mesh(
+      new THREE.SphereGeometry(28 + (Math.abs(i) % 2) * 7, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      Math.abs(i) % 2 === 0 ? hillMatBack : hillMatFront
     );
-    cone.position.set(i * 26, 8, -140);
-    ctgHills.add(cone);
+    mound.scale.set(1.45, 0.78 + (Math.abs(i * 3) % 3) * 0.16, 1.0);
+    mound.position.set(i * 27, -2, -138 - (Math.abs(i) % 2) * 12);
+    ctgHills.add(mound);
   }
   group.add(ctgHills);
 
@@ -1403,25 +3380,33 @@ export function buildWireSpanPoints(
   span: WireSpanEntity,
   activeX: number,
   mapId: MapId,
-  roadScale: number
+  roadScale: number,
+  spine?: LocalSpineTable,
+  activeBranch?: ActiveBranchState | null
 ): THREE.Vector3[] {
   const pts: THREE.Vector3[] = [];
   const steps = 6;
   const zScale = 0.0245;
   const sagMeters = span.sagBase * 0.018;
+  const tmp = { x: 0, y: 0, z: 0 };
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const gx = span.fromX + (span.toX - span.fromX) * t;
     const lat = span.fromYFactor + (span.toYFactor - span.fromYFactor) * t;
     const ez = span.fromZ + (span.toZ - span.fromZ) * t;
     const catenary = 4 * t * (1 - t) * sagMeters;
-    pts.push(
-      new THREE.Vector3(
-        lat * roadScale * LANE_WORLD_WIDTH,
-        computeHillProfileY(mapId, gx) + ez * zScale - catenary,
-        -(gx - activeX) * TILE_WORLD_LEN
-      )
-    );
+    if (spine) {
+      splineToThreeWorld(spine, gx, lat, 0, roadScale, tmp);
+      pts.push(new THREE.Vector3(tmp.x, tmp.y + ez * zScale - catenary, tmp.z));
+    } else {
+      pts.push(
+        new THREE.Vector3(
+          lat * roadScale * LANE_WORLD_WIDTH,
+          computeFullElevationY(mapId, gx, activeBranch) + ez * zScale - catenary,
+          -(gx - activeX) * TILE_WORLD_LEN
+        )
+      );
+    }
   }
   return pts;
 }

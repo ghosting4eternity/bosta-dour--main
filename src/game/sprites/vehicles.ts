@@ -83,9 +83,9 @@ export function drawTrafficVehicle(
 
   if (obs.kind === 'BUS') {
     drawBangladeshiBus(ctx, cam, obs, relX, mapId, fogColor, fogMix);
-  } else if (obs.kind === 'TRUCK') {
+  } else if (obs.kind === 'TRUCK' || obs.kind === 'LEGUNA') {
     drawBangladeshiTruck(ctx, cam, obs, relX, fogColor, fogMix);
-  } else if (obs.kind === 'CNG_TRAFFIC') {
+  } else if (obs.kind === 'CNG_TRAFFIC' || obs.kind === 'EASY_BIKE') {
     drawTrafficCng(ctx, cam, obs, relX, fogColor, fogMix);
   } else if (obs.kind === 'CAR') {
     drawTrafficCar(ctx, cam, obs, relX, fogColor, fogMix);

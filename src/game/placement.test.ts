@@ -69,42 +69,45 @@ test('title preview scenes across all three cities contain zero placement violat
   }
 });
 
-test('rickshaws use dedicated urban NMV lanes or carriageway traffic and never appear on footpaths', () => {
+test('urban corridors use mixed carriageway traffic without dedicated NMV lanes and never place rickshaws or CNGs on footpaths', () => {
   for (const mapId of MAP_IDS) {
     const engine = new BostaEngine({}, new MemoryProgressAdapter());
     engine.startNewRun(mapId);
     engine.invulnTimer = 60;
 
-    const observedRickshaws = [];
+    let sawRickshawTraffic = false;
     for (let targetX = 20; targetX <= engine.currentMap.cycleLengthTiles; targetX += 35) {
       engine.playerX = targetX;
       engine.step(0.05);
+      const layout = getRoadZoneLayoutAt(mapId, targetX);
+      assert.equal(
+        layout.hasNmvLane,
+        false,
+        `${mapId} @ x=${targetX} must not separate NMV traffic into a dedicated rickshaw lane`
+      );
       for (const p of engine.props) {
-        if (p.kind === 'RICKSHAW') observedRickshaws.push(p);
+        assert.notEqual(
+          p.kind,
+          'RICKSHAW',
+          `${mapId}: static RICKSHAW must never spawn on footpaths or side corridors`
+        );
         assert.notEqual(
           p.kind,
           'CNG',
           `${mapId}: motorized CNGs must never spawn as static footpath props`
         );
       }
+      for (const obs of engine.obstacles) {
+        if (obs.kind === 'RICKSHAW_TRAFFIC') {
+          sawRickshawTraffic = true;
+          assert.ok(
+            Math.abs(obs.lanePos ?? obs.lane) <= 1.38,
+            `RICKSHAW_TRAFFIC must travel inside mixed carriageway lanes`
+          );
+        }
+      }
     }
-
-    for (const r of observedRickshaws) {
-      const layout = getRoadZoneLayoutAt(mapId, r.groundX);
-      assert.equal(
-        layout.hasNmvLane,
-        true,
-        `Static RICKSHAW at x=${r.groundX} only allowed on corridors with dedicated NMV lane`
-      );
-      assert.equal(r.zone, 'nmv_lane');
-      assert.ok(
-        r.lateralOffset !== undefined &&
-          layout.nmvLane !== null &&
-          r.lateralOffset >= layout.nmvLane.inner &&
-          r.lateralOffset < layout.nmvLane.outer,
-        `RICKSHAW lateralOffset=${r.lateralOffset} must stay inside NMV lane`
-      );
-    }
+    assert.equal(sawRickshawTraffic, true, `${mapId} must spawn moving RICKSHAW_TRAFFIC on mixed carriageway`);
   }
 });
 
@@ -125,6 +128,8 @@ test('boats only appear in water zones (waterfront_ghat or canal_crossing) and n
         const layout = getRoadZoneLayoutAt(mapId, p.groundX);
         if (layout.profile === 'bamboo_bridge') {
           assert.equal(env.roadSurface, 'bamboo_bridge');
+        } else if (layout.profile === 'haor_embankment') {
+          assert.equal(env.roadSurface, 'haor_embankment');
         } else {
           assert.equal(p.side, 1, 'Urban waterfront ghat boats must stay on open river/sea embankment side');
           assert.ok(
@@ -234,16 +239,16 @@ test('same-lane moving vehicles never overtake or overlap slower vehicles ahead'
   }
 });
 
-test('classifyLateralZone distinguishes carriageway, nmv_lane, curb, shoulder, footpath, shop_frontage, stall_bay, building_zone, and water', () => {
+test('classifyLateralZone distinguishes mixed carriageway, curb, shoulder, footpath, shop_frontage, stall_bay, building_zone, and water', () => {
   const urban = getRoadZoneLayoutAt('dhaka', 110); // Motijheel
+  assert.equal(urban.hasNmvLane, false);
   assert.equal(classifyLateralZone(urban, 0.0, 'shopfront'), 'carriageway');
-  assert.equal(classifyLateralZone(urban, 1.81, 'shopfront'), 'nmv_lane');
-  assert.equal(classifyLateralZone(urban, 2.15, 'shopfront'), 'curb');
-  assert.equal(classifyLateralZone(urban, 2.3, 'shopfront'), 'shoulder');
-  assert.equal(classifyLateralZone(urban, 2.7, 'shopfront'), 'footpath');
-  assert.equal(classifyLateralZone(urban, 3.25, 'shopfront'), 'shop_frontage');
-  assert.equal(classifyLateralZone(urban, 3.28, 'stall_bay'), 'stall_bay');
-  assert.equal(classifyLateralZone(urban, 3.55, 'shopfront'), 'building_zone');
+  assert.equal(classifyLateralZone(urban, 1.58, 'shopfront'), 'curb');
+  assert.equal(classifyLateralZone(urban, 1.84, 'shopfront'), 'shoulder');
+  assert.equal(classifyLateralZone(urban, 2.48, 'shopfront'), 'footpath');
+  assert.equal(classifyLateralZone(urban, 3.22, 'shopfront'), 'shop_frontage');
+  assert.equal(classifyLateralZone(urban, 3.22, 'stall_bay'), 'stall_bay');
+  assert.equal(classifyLateralZone(urban, 3.6, 'shopfront'), 'building_zone');
 
   const waterfront = getRoadZoneLayoutAt('chattogram', 10); // Patenga
   assert.equal(classifyLateralZone(waterfront, 4.13, 'waterfront_ghat', 'BOAT'), 'water');

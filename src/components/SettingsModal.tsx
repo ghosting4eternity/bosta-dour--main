@@ -7,11 +7,13 @@ interface SettingsModalProps {
   muted: boolean;
   volume: number;
   showControls: boolean;
+  steeringSensitivity: number;
   onClose: () => void;
   onChangeLang: (lang: Language) => void;
   onToggleMute: () => void;
   onChangeVolume: (vol: number) => void;
   onToggleShowControls: () => void;
+  onChangeSteeringSensitivity: (sens: number) => void;
   onTestSound: () => void;
   onResetProgress: () => void;
 }
@@ -22,11 +24,13 @@ export function SettingsModal({
   muted,
   volume,
   showControls,
+  steeringSensitivity,
   onClose,
   onChangeLang,
   onToggleMute,
   onChangeVolume,
   onToggleShowControls,
+  onChangeSteeringSensitivity,
   onTestSound,
   onResetProgress,
 }: SettingsModalProps) {
@@ -181,6 +185,50 @@ export function SettingsModal({
             </button>
           </div>
 
+          {/* Steering Sensitivity Slider */}
+          <div className="p-4 rounded-xl bg-[#FAF5E8] border-2 border-[#1E1B18]/80 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <label
+                  htmlFor="steering-sens-slider"
+                  className="font-display font-extrabold text-sm sm:text-base text-[#1E1B18]"
+                >
+                  {isEn ? 'Lane & Reflex Sensitivity' : 'লেন ও রিফ্লেক্স সংবেদনশীলতা'}
+                </label>
+                <p className="text-xs font-semibold text-[#5C5042]">
+                  {isEn
+                    ? 'Adjust lateral dodge responsiveness and reaction feel'
+                    : 'পাশে সরে যাওয়ার গতি ও রিফ্লেক্স প্রতিক্রিয়া নিয়ন্ত্রণ করুন'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="font-mono-num text-sm font-extrabold text-[#174E3B]">
+                  {Math.round(steeringSensitivity * 100)}%
+                </span>
+                {Math.abs(steeringSensitivity - 1.0) > 0.01 && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeSteeringSensitivity(1.0)}
+                    className="px-2 py-1 rounded-lg bg-[#EAE0C8] hover:bg-[#DFD2B4] border border-[#1E1B18] text-[11px] font-extrabold text-[#1E1B18] cursor-pointer"
+                  >
+                    {isEn ? 'Default' : 'স্বাভাবিক'}
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              id="steering-sens-slider"
+              data-testid="settings-steering-slider"
+              type="range"
+              min={60}
+              max={160}
+              step={10}
+              value={Math.round(steeringSensitivity * 100)}
+              onChange={(e) => onChangeSteeringSensitivity(Number(e.target.value) / 100)}
+              className="w-full accent-[#174E3B] cursor-pointer"
+            />
+          </div>
+
           {/* Sound Toggle */}
           <div className="p-3 sm:p-4 rounded-xl bg-[#FAF5E8] border-2 border-[#1E1B18]/80 flex flex-col min-[380px]:flex-row min-[380px]:items-center justify-between gap-2.5 sm:gap-4">
             <div className="min-w-0">
@@ -281,10 +329,10 @@ export function SettingsModal({
               {isEn ? 'Controls Guide' : 'নিয়ন্ত্রণ পরিচিতি'}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs font-bold text-[#1E1B18]">
-              <div>A / ← : {isEn ? 'Left Lane' : 'বাম লেন'}</div>
-              <div>D / → : {isEn ? 'Right Lane' : 'ডান লেন'}</div>
-              <div>W / ↑ / Space : {isEn ? 'High Jump' : 'উঁচু লাফ'}</div>
-              <div>S / ↓ : {isEn ? 'Fast Drop' : 'দ্রুত নামা'}</div>
+              <div>A / ← : {isEn ? 'Move Left Lane' : 'বাম লেনে যান'}</div>
+              <div>D / → : {isEn ? 'Move Right Lane' : 'ডান লেনে যান'}</div>
+              <div>W / ↑ / Space : {isEn ? 'Jump' : 'লাফ দিন'}</div>
+              <div>S / ↓ : {isEn ? 'Fast Fall' : 'দ্রুত নিচে নামুন'}</div>
               <div>P / Esc : {isEn ? 'Pause' : 'বিরতি'}</div>
               <div>M : {isEn ? 'Mute / Unmute' : 'শব্দ চালু/বন্ধ'}</div>
             </div>
